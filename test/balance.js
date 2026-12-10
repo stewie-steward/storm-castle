@@ -3,17 +3,25 @@
 const Sim = require('../sim.js');
 const MAX = 60 * 60 * 20; // 20 minutes cap
 // slots: 0-5 buildings (4/5 are the two nearest the gate), 6-13 small towers (12/13 flank the gate, 9/11 lower west/east wall, 8/10 upper, 6/7 north),
-// 14-17 big towers (14 NW, 15 NE, 16 SW, 17 SE). Plan item: [slot, code, wanted level]
+// 14-17 big towers (14 NW, 15 NE, 16 SW, 17 SE). Plan item: [slot, code, wanted level]. Codes: a archer tower, o oil, x crossbow, c catapult, B A F T R H buildings
+const SM = [12, 13, 9, 11, 8, 10, 6, 7];   // small slots, most useful first
+const lvlAll = (code, l) => SM.map(x => [x, code, l]);
 const S = {
   'no defence': () => [],
-  'small towers only': () => [[12, 'a', 1], [13, 'a', 1], [9, 'a', 1], [11, 'a', 1], [8, 'a', 1], [10, 'a', 1], [6, 'a', 1], [7, 'a', 1]],
-  'small towers, upgraded': () => [[12, 'a', 1], [13, 'a', 1], [9, 'a', 1], [11, 'a', 1], [8, 'a', 1], [10, 'a', 1], [6, 'a', 1], [7, 'a', 1], [12, 'a', 4], [13, 'a', 4], [9, 'a', 4], [11, 'a', 4], [8, 'a', 4], [10, 'a', 4], [6, 'a', 4], [7, 'a', 4]],
+  'small towers only': () => lvlAll('a', 1),
+  'small towers, level 5': () => lvlAll('a', 1).concat(lvlAll('a', 5)),
+  'oil cauldrons only (8)': () => lvlAll('o', 1),
+  'oil at the gate + archers': () => [[12, 'o', 1], [13, 'o', 1], [9, 'a', 1], [11, 'a', 1], [8, 'a', 1], [10, 'a', 1], [6, 'a', 1], [7, 'a', 1]],
   'big crossbows only': () => [[16, 'x', 1], [17, 'x', 1], [14, 'x', 1], [15, 'x', 1]],
   'big catapults only': () => [[16, 'c', 1], [17, 'c', 1], [14, 'c', 1], [15, 'c', 1]],
-  'barracks + archery': () => [[4, 'B', 4], [5, 'A', 4], [2, 'B', 4], [3, 'A', 4]],
-  'balanced': () => [[12, 'a', 1], [13, 'a', 1], [4, 'B', 2], [5, 'A', 2], [0, 'F', 1], [16, 'x', 1], [17, 'x', 1], [3, 'H', 1], [1, 'R', 1], [9, 'a', 1], [11, 'a', 1], [14, 'c', 1], [15, 'c', 1]],
-  'full build, upgraded': () => [[12, 'a', 1], [13, 'a', 1], [5, 'A', 2], [0, 'F', 2], [1, 'R', 2], [16, 'x', 2], [17, 'x', 2], [4, 'A', 3], [3, 'H', 2], [2, 'T', 1], [9, 'a', 2], [11, 'a', 2],
-    [14, 'c', 2], [15, 'c', 2], [5, 'A', 4], [1, 'R', 4], [16, 'x', 4], [17, 'x', 4], [0, 'F', 4], [14, 'c', 4], [15, 'c', 4], [4, 'A', 4]],
+  'barracks + archery (lvl 4)': () => [[4, 'B', 4], [5, 'A', 4], [2, 'B', 4], [3, 'A', 4]],
+  'barracks + archery + tavern (lvl 9)': () => [[4, 'B', 5], [5, 'A', 5], [2, 'T', 5], [4, 'B', 9], [5, 'A', 9], [2, 'T', 9]],
+  'balanced': () => [[12, 'o', 1], [13, 'a', 1], [4, 'B', 2], [5, 'A', 2], [0, 'F', 1], [16, 'x', 1], [17, 'x', 1], [3, 'H', 1], [1, 'R', 1], [9, 'a', 1], [11, 'a', 1], [14, 'c', 1], [15, 'c', 1]],
+  'full build, upgraded to 5': () => [[12, 'o', 1], [13, 'o', 1], [5, 'A', 2], [0, 'F', 2], [1, 'R', 2], [16, 'x', 2], [17, 'x', 2], [4, 'B', 3], [3, 'H', 2], [2, 'T', 2], [9, 'a', 2], [11, 'a', 2],
+    [14, 'c', 2], [15, 'c', 2], [5, 'A', 5], [1, 'R', 5], [16, 'x', 5], [17, 'x', 5], [0, 'F', 5], [14, 'c', 5], [15, 'c', 5], [4, 'B', 5], [2, 'T', 5]],
+  'full build, upgraded to 9': () => [[12, 'o', 1], [13, 'o', 1], [5, 'A', 2], [0, 'F', 2], [1, 'R', 2], [16, 'x', 2], [17, 'x', 2], [4, 'B', 3], [3, 'H', 2], [2, 'T', 2], [9, 'a', 2], [11, 'a', 2],
+    [14, 'c', 2], [15, 'c', 2], [5, 'A', 5], [1, 'R', 5], [16, 'x', 5], [17, 'x', 5], [0, 'F', 5], [14, 'c', 5], [15, 'c', 5], [4, 'B', 5], [2, 'T', 5],
+    [5, 'A', 9], [1, 'R', 9], [16, 'x', 9], [17, 'x', 9], [14, 'c', 9], [15, 'c', 9], [4, 'B', 9], [2, 'T', 9], [0, 'F', 9], [3, 'H', 9], [12, 'o', 9], [13, 'o', 9], [9, 'a', 9], [11, 'a', 9]],
 };
 // a bot works through its priority list: it builds the first missing item it can afford (so destroyed towers are rebuilt),
 // upgrades to the wanted level, and repairs the gate
