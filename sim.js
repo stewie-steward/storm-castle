@@ -134,7 +134,7 @@
     }
     if (a.a === 's') {
       const s = a.s | 0;
-      if (s >= 0 && s < NB + NT && itemAt(g, s)) { const it = itemAt(g, s); g.gold += Math.floor(it.inv / 2); if (s < NB) g.bld[s] = null; else g.towers[s - NB] = null; return null; }
+      if (s >= 0 && s < NB + NT && itemAt(g, s)) { const it = itemAt(g, s); g.gold += Math.floor(it.inv / 2); if (s < NB) { g.bld[s] = null; g.fr = g.fr.filter(f => f.src !== it.id); } else g.towers[s - NB] = null; return null; }   // selling a barracks or archery sends its soldiers home
       return 'empty';
     }
     if (a.a === 'u') {

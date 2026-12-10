@@ -7,7 +7,7 @@ const MAX = 60 * 60 * 20; // 20 minutes cap
 const S = {
   'no defence': () => [],
   'small towers only': () => [[12, 'a', 1], [13, 'a', 1], [9, 'a', 1], [11, 'a', 1], [8, 'a', 1], [10, 'a', 1], [6, 'a', 1], [7, 'a', 1]],
-  'small towers, upgraded': () => [[12, 'a', 4], [13, 'a', 4], [9, 'a', 4], [11, 'a', 4], [8, 'a', 4], [10, 'a', 4], [6, 'a', 4], [7, 'a', 4]],
+  'small towers, upgraded': () => [[12, 'a', 1], [13, 'a', 1], [9, 'a', 1], [11, 'a', 1], [8, 'a', 1], [10, 'a', 1], [6, 'a', 1], [7, 'a', 1], [12, 'a', 4], [13, 'a', 4], [9, 'a', 4], [11, 'a', 4], [8, 'a', 4], [10, 'a', 4], [6, 'a', 4], [7, 'a', 4]],
   'big crossbows only': () => [[16, 'x', 1], [17, 'x', 1], [14, 'x', 1], [15, 'x', 1]],
   'big catapults only': () => [[16, 'c', 1], [17, 'c', 1], [14, 'c', 1], [15, 'c', 1]],
   'barracks + archery': () => [[4, 'B', 4], [5, 'A', 4], [2, 'B', 4], [3, 'A', 4]],
@@ -26,7 +26,7 @@ function run(plan, diff, seed) {
       for (const [s, k, lvl] of list) {
         const it = Sim.itemAt(g, s);
         if (!it) { Sim.act(g, { a: 'b', s, k }); break; }       // build it, or wait for the gold
-        if ((it.lvl || 1) < lvl) { Sim.act(g, { a: 'u', s }); break; }
+        if ((it.lvl || 1) < lvl) { if (g.gate.hp >= 500) Sim.act(g, { a: 'u', s }); break; }   // saves for the gate first
       }
     }
     Sim.tick(g);
@@ -38,6 +38,7 @@ const seeds = Array.from({ length: N }, (_, i) => 1000 + i);
 for (const diff of only ? [only] : ['easy', 'normal', 'hard']) {
   console.log('--- ' + diff);
   for (const [name, plan] of Object.entries(S)) {
+    if (process.env.ONLY && name !== process.env.ONLY) continue;
     const r = seeds.map(s => run(plan, diff, s)), avg = k => r.reduce((a, x) => a + x[k], 0) / r.length;
     const ts = r.map(x => x.t).sort((a, b) => a - b);
     console.log(name.padEnd(34), 'avg ' + avg('t').toFixed(0).padStart(4) + ' s, min ' + ts[0].toFixed(0) + ', max ' + ts[ts.length - 1].toFixed(0) + ', score ' + avg('score').toFixed(0) + ', bosses ' + avg('bosses').toFixed(1) + (r.some(x => x.capped) ? ' (capped runs)' : ''));

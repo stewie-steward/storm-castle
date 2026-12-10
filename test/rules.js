@@ -103,6 +103,11 @@ t('selling returns half of everything invested, upgrades included', () => {
   const g = mk(); build(g, 0, 'B'); Sim.act(g, { a: 'u', s: 0 }); const g0 = g.gold; Sim.act(g, { a: 's', s: 0 });
   assert.equal(g.gold - g0, Math.floor((90 + 55) / 2)); assert.equal(g.bld[0], null);
 });
+t('selling a barracks removes its soldiers (no sell-and-rebuild for free units)', () => {
+  const g = mk(); build(g, 0, 'B'); build(g, 1, 'A'); run(g, 80); assert.equal(g.fr.length, 9);
+  Sim.act(g, { a: 's', s: 0 }); Sim.act(g, { a: 's', s: 1 }); assert.equal(g.fr.length, 0);
+  build(g, 0, 'B'); build(g, 1, 'A'); run(g, 80); assert.equal(g.fr.filter(f => f.type === 'footman').length, 5); assert.equal(g.fr.filter(f => f.type === 'archer').length, 4);
+});
 t('catapult: boulders hit a whole group', () => {
   const g = mk(); build(g, 14, 'c'); const tw = g.towers[8]; const es = [];
   for (let i = 0; i < 4; i++) { const e = addEnemy(g, 'brute', tw.x + 5 + (i % 2) * 0.5, tw.y + 3 + (i >> 1) * 0.5); e.tgt = { x: e.x, y: e.y, r: 0, hp: 1 }; e.rt = 1e9; es.push(e); }
@@ -144,12 +149,13 @@ t('difficulty scales the swarm', () => {
   run(a, 60); run(b, 60); assert(b.en.length > a.en.length);
 });
 t('replay code reproduces the game exactly', () => {
-  const g = Sim.newGame({ seed: 12345, difficulty: 'hard' });
-  const plan = [[2, 'b', 12, 'a'], [100, 'b', 4, 'B'], [1500, 'b', 15, 'x'], [1600, 'u', 4], [1700, 'u', 12], [2400, 's', 12], [2401, 'b', 12, 'a'], [3000, 'g']];
+  const g = Sim.newGame({ seed: 12345, difficulty: 'easy' });
+  const plan = [[2, 'b', 12, 'a'], [3, 'b', 13, 'a'], [100, 'b', 4, 'B'], [101, 'b', 5, 'A'], [1500, 'b', 15, 'x'], [1600, 'u', 4], [1700, 'u', 12], [2400, 's', 12], [2401, 'b', 12, 'a'], [3000, 'g'], [3600, 'b', 9, 'a'], [3900, 'b', 11, 'a'], [4300, 'u', 5], [4800, 'b', 2, 'F'], [5200, 'u', 15], [5600, 'b', 3, 'R'], [6000, 'g']];
   let i = 0;
   while (!g.over && g.tick < 60 * 600) { while (i < plan.length && plan[i][0] <= g.tick) { const p = plan[i++]; Sim.act(g, p[1] === 'g' ? { a: 'g' } : p[1] === 's' ? { a: 's', s: p[2] } : p[1] === 'u' ? { a: 'u', s: p[2] } : { a: 'b', s: p[2], k: p[3] }); } Sim.tick(g); }
   const code = Sim.encodeReplay(g, 'Test Name!'); assert(/^SC2\.[0-9a-z]+\.TestName\./.test(code), code);
   const r = Sim.newReplay(Sim.decodeReplay(code)); while (Sim.replayTick(r));
+  assert(g.bossN >= 1 && g.tick > 60 * 120, 'the replayed game reaches the first siege tower (tick ' + g.tick + ')');
   assert.equal(Sim.hash(r.g), Sim.hash(g)); assert.equal(r.g.tick, g.tick); assert.equal(Sim.score(r.g), Sim.score(g));
 });
 t('bad replay codes are rejected', () => {
