@@ -1,0 +1,456 @@
+// Storm Castle rules. No DOM: runs in node (tests, bots) and in the browser.
+// Deterministic: seeded RNG, fixed tick DT, player actions only through Sim.act (logged with their tick).
+(function (root) {
+  'use strict';
+  const DT = 1 / 60;
+  const W = 12, H = 18;
+  const VERSION = 'rules 1';
+
+  // ---- map (tile units) ----
+  const CASTLE = { x0: 2.5, y0: 5, x1: 9.5, y1: 13 };      // wall centre lines
+  const WT = 0.25;                                          // half wall thickness
+  const GATE = { x: 6, y: 13, w: 1.6, r: 0.85 };
+  const KING_POS = { x: 6, y: 9 };
+  const WOOD = [{ x0: 0, y0: 0, x1: 2.2, y1: 9.6 }, { x0: 0, y0: 0, x1: 6.2, y1: 4.4 }]; // enemies are slower in the wood
+  const WOOD_SLOW = 0.65;
+  // 6 building slots inside the courtyard, 8 tower slots on the walls (0-5 buildings, 6-13 towers)
+  const BSLOTS = [{ x: 4, y: 6.7 }, { x: 8, y: 6.7 }, { x: 3.9, y: 9 }, { x: 8.1, y: 9 }, { x: 4, y: 11.2 }, { x: 8, y: 11.2 }];
+  const TSLOTS = [{ x: 4.5, y: 5 }, { x: 7.5, y: 5 }, { x: 2.5, y: 7.2 }, { x: 2.5, y: 10.8 }, { x: 9.5, y: 7.2 }, { x: 9.5, y: 10.8 }, { x: 3.9, y: 13 }, { x: 8.1, y: 13 }];
+  const NB = BSLOTS.length, NT = TSLOTS.length;
+  // wall boxes (axis aligned): the south wall has a 1.6 wide gate gap
+  const WALLS = [
+    { x0: 2.5 - WT, y0: 5 - WT, x1: 9.5 + WT, y1: 5 + WT },
+    { x0: 2.5 - WT, y0: 5 - WT, x1: 2.5 + WT, y1: 13 + WT },
+    { x0: 9.5 - WT, y0: 5 - WT, x1: 9.5 + WT, y1: 13 + WT },
+    { x0: 2.5 - WT, y0: 13 - WT, x1: 6 - GATE.w / 2, y1: 13 + WT },
+    { x0: 6 + GATE.w / 2, y0: 13 - WT, x1: 9.5 + WT, y1: 13 + WT },
+  ];
+  const GATEBOX = { x0: 6 - GATE.w / 2, y0: 13 - WT, x1: 6 + GATE.w / 2, y1: 13 + WT };
+  const NAVR = { x0: 1.5, y0: 4.1, x1: 10.5, y1: 13.95 };    // detour rectangle around the castle
+
+  // ---- balance ----
+  const START_GOLD = 160, BASE_INCOME = 3.0, GATE_HP = 1000, KING_HP = 400;
+  const DIFFICULTY = { easy: 0.75, normal: 1, hard: 1.3 };
+  const SCORE = { perSecond: 10, perKill: 5 };
+  const BUILD = {
+    barracks: { name: 'Barracks', code: 'B', tag: 'footmen', cost: 90, info: 'Trains footmen (up to 5) that hold the gate.' },
+    archery:  { name: 'Archery', code: 'A', tag: 'archers', cost: 110, info: 'Trains archers (up to 4) behind the gate.' },
+    farm:     { name: 'Farm', code: 'F', tag: 'train faster', cost: 80, info: '+30% training speed, +0.8 gold/s.' },
+    bowyer:   { name: 'Bowyer', code: 'W', tag: 'shoot faster', cost: 130, info: 'Better bows: towers and archers shoot 20% faster.' },
+    hut:      { name: 'Healing hut', code: 'H', tag: 'healing', cost: 100, info: 'Heals units, towers, gate and king nearby.' },
+  };
+  const BORDER = ['barracks', 'archery', 'farm', 'bowyer', 'hut'];
+  const TOWER = {
+    arch: { name: 'Archer tower', code: 'a', tag: 'fast arrows', cost: 60, hp: 160, dmg: 8, cd: 0.8, rng: 4.6, info: 'Fast, light arrows.' },
+    xbow: { name: 'Crossbow tower', code: 'x', tag: 'heavy bolts', cost: 140, hp: 200, dmg: 36, cd: 2.2, rng: 6.5, info: 'Slow, heavy bolts, long range.' },
+  };
+  const TORDER = ['arch', 'xbow'];
+  const FRIEND = {
+    footman: { hp: 70, dmg: 8, cd: 0.8, spd: 1.9, r: 0.26, rng: 0, cost: 22, time: 6, cap: 5 },
+    archer:  { hp: 32, dmg: 7, cd: 0.9, spd: 1.6, r: 0.22, rng: 4.4, cost: 28, time: 7, cap: 4 },
+  };
+  const ENEMY = {
+    grunt:  { name: 'Grunt',  hp: 40,  dmg: 6,  cd: 1.0, spd: 1.25, r: 0.25, rng: 0, bounty: 3,  cost: 1,   from: 0,   w: 10 },
+    runner: { name: 'Runner', hp: 22,  dmg: 4,  cd: 0.7, spd: 2.3,  r: 0.2,  rng: 0, bounty: 3,  cost: 1.3, from: 45,  w: 5 },
+    bow:    { name: 'Archer', hp: 28,  dmg: 5,  cd: 1.3, spd: 1.0,  r: 0.22, rng: 4, bounty: 5,  cost: 2.5, from: 80,  w: 4 },
+    brute:  { name: 'Brute',  hp: 260, dmg: 22, cd: 1.5, spd: 0.75, r: 0.42, rng: 0, bounty: 14, cost: 7,   from: 110, w: 3, gateMul: 2 },
+  };
+  const EORDER = ['grunt', 'runner', 'bow', 'brute'];
+  const HEAL = { unit: 5, tower: 4, gate: 10, king: 5, range: 4.5 };
+  const KING_ATK = { dmg: 10, cd: 0.7, rng: 1.3 };
+  const MAX_ENEMIES = 260;
+
+  function mulberry32(a) { return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const dist = (ax, ay, bx, by) => Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); // never Math.hypot (not bit-exact across engines)
+
+  function newGame(opts) {
+    opts = opts || {};
+    const seed = (opts.seed != null ? opts.seed : (Math.random() * 4294967296) >>> 0) >>> 0;
+    const difficulty = DIFFICULTY[opts.difficulty] ? opts.difficulty : 'normal';
+    return {
+      seed, difficulty, rng: mulberry32(seed), tick: 0, over: false, noSpawn: !!opts.noSpawn,
+      gold: START_GOLD, budget: 0, nextId: 1, kills: 0, spentTotal: 0,
+      gate: { kind: 'gate', x: GATE.x, y: GATE.y, r: GATE.r, nx: 6, ny: 14.1, hp: GATE_HP, max: GATE_HP },
+      king: { kind: 'king', x: KING_POS.x, y: KING_POS.y, r: 0.45, nx: 6, ny: 9, hp: KING_HP, max: KING_HP, cd: 0 },
+      bld: new Array(NB).fill(null),      // { type, id, busy, prog }
+      towers: new Array(NT).fill(null),   // { kind:'tower', type, x, y, r, hp, max, cd }
+      fr: [], en: [], fx: [], log: [],
+    };
+  }
+  const secs = g => g.tick * DT;
+
+  // ---- derived values ----
+  function countB(g, type) { let n = 0; for (const b of g.bld) if (b && b.type === type) n++; return n; }
+  const RATE_TABLE = [1, 1.2, 1.44, 1.728, 2.0736, 2.48832, 2.985984]; // 1.2^n (no Math.pow: not bit-exact across engines)
+  function rateMul(g) { return RATE_TABLE[countB(g, 'bowyer')]; }
+  function trainMul(g) { return 1 + 0.3 * countB(g, 'farm'); }
+  function income(g) { return BASE_INCOME + 0.8 * countB(g, 'farm'); }
+
+  // ---- player actions (the only inputs; logged for replays) ----
+  // {a:'b', s:slot, k:code}  build; {a:'s', s:slot} sell; {a:'g'} repair / rebuild the gate
+  function act(g, a) {
+    if (g.over) return 'over';
+    const err = apply(g, a);
+    if (!err) g.log.push([g.tick, a.a, a.s == null ? '' : a.s, a.k || '']);
+    return err;
+  }
+  function apply(g, a) {
+    if (a.a === 'b') {
+      const s = a.s | 0;
+      if (s < 0 || s >= NB + NT) return 'slot';
+      if (s < NB) {
+        const type = BORDER.find(t => BUILD[t].code === a.k); if (!type) return 'type';
+        if (g.bld[s]) return 'taken';
+        if (g.gold < BUILD[type].cost) return 'gold';
+        g.gold -= BUILD[type].cost; g.spentTotal += BUILD[type].cost;
+        g.bld[s] = { type, id: g.nextId++, busy: false, prog: 0, slot: s };
+      } else {
+        const type = TORDER.find(t => TOWER[t].code === a.k); if (!type) return 'type';
+        const i = s - NB;
+        if (g.towers[i]) return 'taken';
+        if (g.gold < TOWER[type].cost) return 'gold';
+        g.gold -= TOWER[type].cost; g.spentTotal += TOWER[type].cost;
+        const T = TOWER[type];
+        g.towers[i] = { kind: 'tower', type, id: g.nextId++, x: TSLOTS[i].x, y: TSLOTS[i].y, r: 0.5, hp: T.hp, max: T.hp, cd: 0, slot: s };
+      }
+      return null;
+    }
+    if (a.a === 's') {
+      const s = a.s | 0;
+      if (s >= 0 && s < NB && g.bld[s]) { g.gold += Math.floor(BUILD[g.bld[s].type].cost / 2); g.bld[s] = null; return null; }
+      if (s >= NB && s < NB + NT && g.towers[s - NB]) { g.gold += Math.floor(TOWER[g.towers[s - NB].type].cost / 2); g.towers[s - NB] = null; return null; }
+      return 'empty';
+    }
+    if (a.a === 'g') {
+      const gt = g.gate, c = gateCost(g);
+      if (c == null) return 'full';
+      if (g.gold < c) return 'gold';
+      g.gold -= c; g.spentTotal += c;
+      gt.hp = Math.min(gt.max, gt.hp <= 0 ? 400 : gt.hp + 300);
+      return null;
+    }
+    return 'action';
+  }
+  function gateCost(g) { return g.gate.hp <= 0 ? 150 : g.gate.hp < g.gate.max ? 40 : null; }
+
+  // ---- geometry ----
+  const inCastle = (x, y) => x > CASTLE.x0 + WT && x < CASTLE.x1 - WT && y > CASTLE.y0 + WT && y < CASTLE.y1 - WT;
+  const inWood = (x, y) => { for (const w of WOOD) if (x >= w.x0 && x <= w.x1 && y >= w.y0 && y <= w.y1) return true; return false; };
+  // push a moving circle out of a box, towards the side it came from
+  function pushBox(e, b) {
+    const x0 = b.x0 - e.r, x1 = b.x1 + e.r, y0 = b.y0 - e.r, y1 = b.y1 + e.r;
+    if (e.x <= x0 || e.x >= x1 || e.y <= y0 || e.y >= y1) return;
+    if (e.py <= y0) e.y = y0; else if (e.py >= y1) e.y = y1;
+    else if (e.px <= x0) e.x = x0; else if (e.px >= x1) e.x = x1;
+    else {
+      const dl = e.x - x0, dr = x1 - e.x, du = e.y - y0, dd = y1 - e.y, m = Math.min(dl, dr, du, dd);
+      if (m === dl) e.x = x0; else if (m === dr) e.x = x1; else if (m === du) e.y = y0; else e.y = y1;
+    }
+  }
+  function collide(g, e, enemy) {
+    for (const b of WALLS) pushBox(e, b);
+    if (enemy && g.gate.hp > 0) pushBox(e, GATEBOX);
+    if (e.x < -1.5) e.x = -1.5; else if (e.x > W + 1.5) e.x = W + 1.5;
+    if (e.y < -1.5) e.y = -1.5; else if (e.y > H + 1.5) e.y = H + 1.5;
+  }
+  // does the segment a->b cross the (slightly shrunk) rectangle R?
+  function segHitsRect(ax, ay, bx, by, R) {
+    const e = 0.02, x0 = R.x0 + e, x1 = R.x1 - e, y0 = R.y0 + e, y1 = R.y1 - e;
+    const dx = bx - ax, dy = by - ay;
+    let t0 = 0, t1 = 1, p, q, r;
+    for (let k = 0; k < 4; k++) {
+      if (k === 0) { p = -dx; q = ax - x0; } else if (k === 1) { p = dx; q = x1 - ax; } else if (k === 2) { p = -dy; q = ay - y0; } else { p = dy; q = y1 - ay; }
+      if (p === 0) { if (q < 0) return false; continue; }
+      r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return t0 < t1;
+  }
+  const CORNERS = [[NAVR.x0, NAVR.y0], [NAVR.x1, NAVR.y0], [NAVR.x0, NAVR.y1], [NAVR.x1, NAVR.y1]];
+  // next waypoint for a unit at (px,py) that wants to reach (tx,ty); castle walls and gate are routed around/through
+  function waypoint(g, px, py, tx, ty, enemy) {
+    const pin = inCastle(px, py), tin = inCastle(tx, ty);
+    const gateOpenFor = !enemy || g.gate.hp <= 0;
+    if (pin && !tin) { if (py < 12.75 && !(Math.abs(px - 6) < 0.5 && py > 12.2)) return [6, 12.3]; return [tx, ty]; }
+    if (!pin && tin) {
+      if (!gateOpenFor) return [6, 14.1];
+      if (py > 13.3 && Math.abs(px - 6) < 0.7) return [6, 12.3];
+      if (py >= 12.75 && py <= 13.3 && Math.abs(px - 6) < 0.8) return [tx, ty];
+      return waypoint(g, px, py, 6, 14.0, enemy);
+    }
+    if (pin && tin) return [tx, ty];
+    if (!segHitsRect(px, py, tx, ty, NAVR)) return [tx, ty];
+    let best = null, bc = Infinity;
+    for (const c of CORNERS) {
+      if (segHitsRect(px, py, c[0], c[1], NAVR)) continue;
+      const cost = dist(px, py, c[0], c[1]) + dist(c[0], c[1], tx, ty) + (segHitsRect(c[0], c[1], tx, ty, NAVR) ? 12 : 0);
+      if (cost < bc) { bc = cost; best = c; }
+    }
+    return best || [tx, ty];
+  }
+
+  // ---- combat helpers ----
+  function fx(g, k, x0, y0, x1, y1, life) { if (g.fx.length < 220) g.fx.push({ k, x0, y0, x1, y1, age: 0, life: life || 0.18 }); }
+  function hurt(g, t, amount) {
+    if (t.hp <= 0) return;
+    t.hp -= amount;
+    if (t.hp <= 0) {
+      t.hp = 0;
+      if (t.kind === 'king') { g.over = true; }
+      else if (t.kind === 'tower') { g.towers[t.slot - NB] = null; fx(g, 'boom', t.x, t.y, 0, 0, 0.6); }
+      else if (t.kind === 'gate') fx(g, 'boom', t.x, t.y, 0, 0, 0.8);
+      else t.dead = true;
+    }
+  }
+
+  // ---- spawning ----
+  function pickEnemy(g) {
+    const t = secs(g); let tot = 0;
+    for (const k of EORDER) if (t >= ENEMY[k].from) tot += ENEMY[k].w;
+    let r = g.rng() * tot;
+    for (const k of EORDER) { if (t < ENEMY[k].from) continue; r -= ENEMY[k].w; if (r <= 0) return k; }
+    return 'grunt';
+  }
+  function spawnWave(g) {
+    // a swarm: one type, one edge point, as many as the budget buys (max 12)
+    const type = pickEnemy(g), T = ENEMY[type];
+    if (g.budget < T.cost * 2 && g.budget < 3) return;
+    const n = Math.min(12, Math.max(1, Math.floor(g.budget / T.cost)));
+    if (g.en.length + n > MAX_ENEMIES) return;
+    g.budget -= n * T.cost;
+    const r = g.rng(), q = g.rng();
+    let px, py;
+    if (r < 0.4) { px = q * W; py = -0.8; } else if (r < 0.6) { px = -0.8; py = q * 12; } else if (r < 0.8) { px = W + 0.8; py = q * 12; } else { px = q * W; py = H + 0.8; }
+    const hpMul = 1 + secs(g) / 400;
+    for (let i = 0; i < n; i++) {
+      const x = px + (g.rng() - 0.5) * 1.6, y = py + (g.rng() - 0.5) * 1.6;
+      g.en.push({ id: g.nextId++, type, x, y, px: x, py: y, r: T.r, hp: T.hp * hpMul, max: T.hp * hpMul, cd: g.rng() * T.cd, tgt: null, rt: i % 9, lane: (g.rng() - 0.5) * 1.2 });
+    }
+  }
+
+  // ---- unit logic ----
+  function nearestEnemy(g, x, y, range, insideOnly) {
+    let best = null, bd = range;
+    for (const e of g.en) { if (e.dead) continue; if (insideOnly && !inCastle(e.x, e.y)) continue; const d = dist(x, y, e.x, e.y); if (d < bd) { bd = d; best = e; } }
+    return best;
+  }
+  function stepMove(g, u, tx, ty, spd, enemy) {
+    const dx = tx - u.x, dy = ty - u.y, d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 1e-6) return;
+    const s = Math.min(d, spd * DT);
+    u.x += dx / d * s; u.y += dy / d * s;
+  }
+  function rally(g, f) {
+    // footmen hold outside the gate, archers behind it; spread by their index
+    const i = f.idx;
+    if (f.type === 'footman') return [6 + ((i % 5) - 2) * 0.7, 14.5 + Math.floor(i / 5) * 0.6];
+    return [6 + ((i % 4) - 1.5) * 0.85, 12.1 - Math.floor(i / 4) * 0.5];
+  }
+  function stepFriends(g, rm) {
+    // training
+    const counts = {};
+    for (const f of g.fr) counts[f.src] = (counts[f.src] || 0) + 1;
+    const tm = trainMul(g);
+    for (const b of g.bld) {
+      if (!b || (b.type !== 'barracks' && b.type !== 'archery')) continue;
+      const ft = b.type === 'barracks' ? 'footman' : 'archer', F = FRIEND[ft];
+      const cnt = counts[b.id] || 0;
+      if (!b.busy) {
+        if (cnt < F.cap && g.gold >= F.cost) { g.gold -= F.cost; g.spentTotal += F.cost; b.busy = true; b.prog = 0; }
+      } else {
+        b.prog += DT * tm;
+        if (b.prog >= F.time) {
+          b.busy = false;
+          const p = BSLOTS[b.slot];
+          g.fr.push({ id: g.nextId++, type: ft, src: b.id, idx: cnt, x: p.x, y: p.y + 0.5, px: p.x, py: p.y + 0.5, r: F.r, hp: F.hp, max: F.hp, cd: 0, tgt: null, rt: 0 });
+          counts[b.id] = cnt + 1;
+        }
+      }
+    }
+    // re-index so each source keeps compact post indices
+    const seen = {};
+    for (const f of g.fr) { f.idx = seen[f.src] || 0; seen[f.src] = f.idx + 1; }
+    for (const f of g.fr) {
+      f.px = f.x; f.py = f.y;
+      const F = FRIEND[f.type];
+      f.cd -= DT;
+      if (f.tgt && f.tgt.dead) f.tgt = null;
+      if (--f.rt <= 0) {
+        f.rt = 8;
+        const rp = rally(g, f);
+        let t = null;
+        if (f.type === 'footman') {
+          t = nearestEnemy(g, f.x, f.y, 3.2) || nearestEnemy(g, f.x, f.y, 99, true);
+          if (t && !inCastle(t.x, t.y) && dist(t.x, t.y, rp[0], rp[1]) > 5.5) t = null; // leash
+        } else {
+          t = nearestEnemy(g, f.x, f.y, F.rng);
+        }
+        f.tgt = t;
+      }
+      const rp = rally(g, f);
+      if (f.tgt) {
+        const t = f.tgt, d = dist(f.x, f.y, t.x, t.y), reach = F.rng > 0 ? F.rng : f.r + t.r + 0.12;
+        if (d > reach) { const w = waypoint(g, f.x, f.y, t.x, t.y, false); stepMove(g, f, w[0], w[1], F.spd, false); }
+        if (d <= reach && f.cd <= 0) {
+          f.cd = F.cd / (f.type === 'archer' ? rm : 1);
+          hurt(g, t, F.dmg);
+          if (F.rng > 0) fx(g, 'arrow', f.x, f.y, t.x, t.y);
+          killReward(g, t);
+        }
+      } else {
+        const d = dist(f.x, f.y, rp[0], rp[1]);
+        if (d > 0.08) { const w = waypoint(g, f.x, f.y, rp[0], rp[1], false); stepMove(g, f, w[0], w[1], F.spd, false); }
+      }
+    }
+  }
+  function killReward(g, t) { if (t.dead && !t.counted) { t.counted = true; g.kills++; g.gold += ENEMY[t.type].bounty; } }
+
+  function enemyTarget(g, e) {
+    const T = ENEMY[e.type], aggro = T.rng > 0 ? T.rng + 0.3 : 2.0;
+    let best = null, bd = aggro;
+    for (const f of g.fr) { if (f.dead) continue; const d = dist(e.x, e.y, f.x, f.y); if (d < bd) { bd = d; best = f; } }
+    if (T.rng > 0) for (const t of g.towers) { if (!t) continue; const d = dist(e.x, e.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
+    if (best) return best;
+    return g.gate.hp > 0 ? g.gate : g.king;
+  }
+  function stepEnemies(g) {
+    for (const e of g.en) {
+      e.px = e.x; e.py = e.y;
+      const T = ENEMY[e.type];
+      e.cd -= DT;
+      if (e.tgt && (e.tgt.dead || e.tgt.hp <= 0)) e.tgt = null;
+      if (--e.rt <= 0) { e.rt = 10 + (e.id % 7); e.tgt = enemyTarget(g, e); }
+      if (!e.tgt) e.tgt = enemyTarget(g, e);
+      const t = e.tgt;
+      const d = dist(e.x, e.y, t.x, t.y);
+      const reach = T.rng > 0 ? T.rng + (t.r || 0) : e.r + t.r + 0.15;
+      if (d > reach) {
+        let gx = t.nx != null ? t.nx + (t.kind === 'gate' ? e.lane * 0.5 : 0) : t.x, gy = t.ny != null ? t.ny : t.y;
+        const w = waypoint(g, e.x, e.y, gx, gy, true);
+        const slow = inWood(e.x, e.y) ? WOOD_SLOW : 1;
+        stepMove(g, e, w[0], w[1], T.spd * slow, true);
+      }
+      if (d <= reach && e.cd <= 0) {
+        e.cd = T.cd;
+        let dmg = T.dmg; if (t.kind === 'gate' && T.gateMul) dmg *= T.gateMul;
+        hurt(g, t, dmg);
+        if (T.rng > 0) fx(g, 'earrow', e.x, e.y, t.x, t.y);
+        if (g.over) return;
+      }
+    }
+  }
+  function stepTowers(g, rm) {
+    for (const t of g.towers) {
+      if (!t) continue;
+      const T = TOWER[t.type];
+      t.cd -= DT;
+      if (t.cd > 0) continue;
+      const e = nearestEnemy(g, t.x, t.y, T.rng);
+      if (!e) continue;
+      t.cd = T.cd / rm;
+      hurt(g, e, T.dmg);
+      fx(g, t.type === 'xbow' ? 'bolt' : 'arrow', t.x, t.y, e.x, e.y);
+      killReward(g, e);
+    }
+    const k = g.king; k.cd -= DT;
+    if (k.cd <= 0) { const e = nearestEnemy(g, k.x, k.y, KING_ATK.rng); if (e) { k.cd = KING_ATK.cd; hurt(g, e, KING_ATK.dmg); fx(g, 'slash', k.x, k.y, e.x, e.y, 0.12); killReward(g, e); } }
+  }
+  function stepHuts(g) {
+    for (const b of g.bld) {
+      if (!b || b.type !== 'hut') continue;
+      const p = BSLOTS[b.slot], R = HEAL.range, d = DT;
+      for (const f of g.fr) if (dist(p.x, p.y, f.x, f.y) <= R) f.hp = Math.min(f.max, f.hp + HEAL.unit * d);
+      for (const t of g.towers) if (t && dist(p.x, p.y, t.x, t.y) <= R) t.hp = Math.min(t.max, t.hp + HEAL.tower * d);
+      if (g.gate.hp > 0 && dist(p.x, p.y, g.gate.x, g.gate.y) <= R) g.gate.hp = Math.min(g.gate.max, g.gate.hp + HEAL.gate * d);
+      if (dist(p.x, p.y, g.king.x, g.king.y) <= R) g.king.hp = Math.min(g.king.max, g.king.hp + HEAL.king * d);
+    }
+  }
+  function separate(g) {
+    const nf = g.fr.length, n = nf + g.en.length;
+    for (let i = 0; i < n; i++) {
+      const a = i < nf ? g.fr[i] : g.en[i - nf];
+      for (let j = i + 1; j < n; j++) {
+        const b = j < nf ? g.fr[j] : g.en[j - nf];
+        const dx = b.x - a.x; if (dx > 1 || dx < -1) continue;
+        const dy = b.y - a.y; if (dy > 1 || dy < -1) continue;
+        const min = (a.r + b.r) * 0.95, d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2) || 0.001, push = (min - d) * 0.5;
+        const nx = d2 < 1e-8 ? 1 : dx / d, ny = d2 < 1e-8 ? 0 : dy / d;
+        a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+      }
+    }
+  }
+
+  function tick(g) {
+    if (g.over) return;
+    g.tick++;
+    const rm = rateMul(g);
+    g.gold += income(g) * DT;
+    // enemies come in swarms without a break: spend a budget that grows over time
+    if (!g.noSpawn) {
+      g.budget += (0.4 + 0.009 * secs(g)) * DIFFICULTY[g.difficulty] * DT;
+      if (g.tick % 60 === 0) spawnWave(g);
+    }
+    stepTowers(g, rm);
+    stepHuts(g);
+    stepFriends(g, rm);
+    stepEnemies(g);
+    separate(g);
+    for (const f of g.fr) collide(g, f, false);
+    for (const e of g.en) collide(g, e, true);
+    for (const e of g.en) killReward(g, e);
+    if (g.en.some(e => e.dead)) { for (const e of g.en) if (e.dead) fx(g, 'dead', e.x, e.y, 0, 0, 1.2); g.en = g.en.filter(e => !e.dead); }
+    if (g.fr.some(f => f.dead)) { for (const f of g.fr) if (f.dead) fx(g, 'deadf', f.x, f.y, 0, 0, 1.2); g.fr = g.fr.filter(f => !f.dead); }
+    for (const f of g.fx) f.age += DT;
+    if (g.fx.length && g.fx[0].age > g.fx[0].life) g.fx = g.fx.filter(f => f.age <= f.life);
+  }
+
+  function score(g) { return Math.floor(secs(g) * SCORE.perSecond) + g.kills * SCORE.perKill; }
+
+  // ---- replay code: SC1.<seed36>.<name>.<end tick36>.<difficulty>.<moves> ----
+  // moves: "<tick36>:<b|s|g><slot36><code>" joined by "_"
+  function encodeReplay(g, name) {
+    const nm = String(name || 'King').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'King';
+    const mv = g.log.map(e => e[0].toString(36) + ':' + e[1] + (e[1] === 'g' ? '' : e[2].toString(36)) + e[3]).join('_');
+    return ['SC1', g.seed.toString(36), nm, g.tick.toString(36), g.difficulty, mv].join('.');
+  }
+  function decodeReplay(code) {
+    const p = String(code || '').trim().split('.');
+    if (p.length !== 6 || p[0] !== 'SC1') return null;
+    const seed = parseInt(p[1], 36), end = parseInt(p[3], 36);
+    if (!isFinite(seed) || !isFinite(end) || !DIFFICULTY[p[4]] || !/^[A-Za-z0-9]{1,12}$/.test(p[2])) return null;
+    const ev = [];
+    if (p[5]) for (const tok of p[5].split('_')) {
+      const m = /^([0-9a-z]+):([bsg])([0-9a-z]?)([A-Za-z]?)$/.exec(tok); if (!m) return null;
+      const t = parseInt(m[1], 36);
+      if (m[2] === 'g') ev.push([t, { a: 'g' }]);
+      else if (m[2] === 's') ev.push([t, { a: 's', s: parseInt(m[3], 36) }]);
+      else ev.push([t, { a: 'b', s: parseInt(m[3], 36), k: m[4] }]);
+    }
+    return { seed, end, name: p[2], difficulty: p[4], events: ev };
+  }
+  function newReplay(rp) { return { rp, g: newGame({ seed: rp.seed, difficulty: rp.difficulty }), next: 0 }; }
+  function replayTick(r) {
+    const g = r.g, ev = r.rp.events;
+    if (g.over || g.tick >= r.rp.end) return false;
+    while (r.next < ev.length && ev[r.next][0] <= g.tick) { apply(g, ev[r.next++][1]); }
+    tick(g);
+    return !g.over && g.tick < r.rp.end;
+  }
+  // order-sensitive fingerprint of the game state, for determinism tests
+  function hash(g) {
+    let h = 0; const add = v => { h = (Math.imul(h, 31) + Math.round(v * 1000)) | 0; };
+    add(g.tick); add(g.gold); add(g.kills); add(g.king.hp); add(g.gate.hp);
+    for (const e of g.en) { add(e.x); add(e.y); add(e.hp); }
+    for (const f of g.fr) { add(f.x); add(f.y); add(f.hp); }
+    return h;
+  }
+
+  const RANKS = [{ name: 'Emperor', stars: 4 }, { name: 'Duke', stars: 3 }, { name: 'Knight', stars: 2 }];
+  const rankOf = place => place === 1 ? RANKS[0] : place <= 3 ? RANKS[1] : RANKS[2];
+
+  const api = { VERSION, DT, W, H, CASTLE, WT, GATE, KING_POS, WOOD, BSLOTS, TSLOTS, NB, NT, WALLS, GATEBOX, BUILD, BORDER, TOWER, TORDER, FRIEND, ENEMY, EORDER, HEAL, DIFFICULTY, SCORE, START_GOLD, GATE_HP, KING_HP,
+    newGame, tick, act, apply, gateCost, income, rateMul, trainMul, score, secs, encodeReplay, decodeReplay, newReplay, replayTick, hash, rankOf, RANKS, mulberry32, inCastle, waypoint, inWood };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
+})(typeof self !== 'undefined' ? self : this);
