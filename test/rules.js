@@ -13,12 +13,21 @@ t('build costs gold, sells for half, slot can only be used once', () => {
   assert.equal(Sim.act(g, { a: 'b', s: 0, k: 'B' }), null); assert.equal(g.gold, g0 - 90);
   assert.equal(Sim.act(g, { a: 'b', s: 0, k: 'A' }), 'taken');
   assert.equal(Sim.act(g, { a: 's', s: 0 }), null); assert.equal(g.gold, g0 - 45); assert.equal(g.bld[0], null);
-  g.gold = 10; assert.equal(Sim.act(g, { a: 'b', s: 6, k: 'x' }), 'gold');
+  g.gold = 10; assert.equal(Sim.act(g, { a: 'b', s: 6, k: 'a' }), 'gold');
   assert.equal(Sim.act(g, { a: 'b', s: 99, k: 'x' }), 'slot');
 });
-t('6 building slots and 8 tower slots', () => { assert.equal(Sim.NB, 6); assert.equal(Sim.NT, 8); });
-t('gold income grows with farms', () => {
-  const g = mk(); const i0 = Sim.income(g); build(g, 2, 'F'); assert(Sim.income(g) > i0);
+t('6 building slots, 8 small and 4 big tower slots', () => { assert.equal(Sim.NB, 6); assert.equal(Sim.NS, 8); assert.equal(Sim.NT, 12); assert.equal(Sim.TSLOTS.length, 12); });
+t('small slots take archer towers only, big slots crossbow or catapult only', () => {
+  const g = mk(); g.gold = 9999;
+  assert.equal(Sim.act(g, { a: 'b', s: 6, k: 'x' }), 'type'); assert.equal(Sim.act(g, { a: 'b', s: 6, k: 'c' }), 'type');
+  assert.equal(Sim.act(g, { a: 'b', s: 14, k: 'a' }), 'type');
+  assert.equal(Sim.act(g, { a: 'b', s: 14, k: 'x' }), null); assert.equal(Sim.act(g, { a: 'b', s: 17, k: 'c' }), null);
+  assert(g.towers[8].big && g.towers[11].big && !g.towers[0]);
+  g.gold = 100; assert.equal(Sim.act(g, { a: 'b', s: 15, k: 'x' }), 'gold');
+});
+t('farms bring more gold', () => {
+  const g = mk(); const i0 = Sim.income(g); build(g, 2, 'F'); assert(Sim.income(g) > i0 + 1.1);
+  const a = mk(); run(a, 10); const b = mk(); build(b, 2, 'F'); b.gold = a.gold; run(b, 10); assert(b.gold > a.gold + 11);
 });
 t('closed gate stops enemies, they break it, then reach the king', () => {
   const g = mk(); const e = addEnemy(g, 'grunt', 6, 15.5);
@@ -49,21 +58,56 @@ t('tower shoots inside range only, crossbow reaches further', () => {
   const near = addEnemy(g, 'brute', tw.x, tw.y + 4), far = addEnemy(g, 'brute', tw.x, tw.y + 5.5);
   near.rt = far.rt = 1e9; near.tgt = far.tgt = { x: near.x, y: near.y, r: 0, hp: 1, dead: false }; // hold them still
   run(g, 1); assert(near.hp < near.max); assert.equal(far.hp, far.max);
-  const h = mk(); build(h, 12, 'x'); const f2 = addEnemy(h, 'brute', h.towers[6].x, h.towers[6].y + 5.5); f2.tgt = { x: f2.x, y: f2.y, r: 0, hp: 1 }; f2.rt = 1e9; run(h, 3); assert(f2.hp < f2.max, 'crossbow range 6.5');
+  const h = mk(); build(h, 16, 'x'); const f2 = addEnemy(h, 'brute', h.towers[10].x + 3, h.towers[10].y + 5.5); f2.tgt = { x: f2.x, y: f2.y, r: 0, hp: 1 }; f2.rt = 1e9; run(h, 3); assert(f2.hp < f2.max, 'crossbow range 6.5');
 });
-t('bowyer: towers shoot faster', () => {
-  const g = mk(); const a = Sim.rateMul(g); build(g, 0, 'W'); assert(Sim.rateMul(g) > a * 1.19);
+t('armory: towers shoot faster, upgrades add more', () => {
+  const g = mk(); assert.equal(Sim.rateMul(g), 1); build(g, 0, 'R'); assert(Math.abs(Sim.rateMul(g) - 1.2) < 1e-9);
+  assert.equal(Sim.act(g, { a: 'u', s: 0 }), null); assert(Math.abs(Sim.rateMul(g) - 1.3) < 1e-9);
 });
-t('farm speeds up training', () => {
-  const a = mk(), b = mk(); build(a, 0, 'B'); build(b, 0, 'B'); build(b, 1, 'F');
-  a.gold = b.gold = 9999;
-  run(a, 5.6); run(b, 5.6); assert.equal(a.fr.length, 0); assert.equal(b.fr.length, 1, 'footman trained in 6/1.3 s');
+t('tavern speeds up training', () => {
+  const a = mk(), b = mk(); build(a, 0, 'B'); build(b, 0, 'B'); build(b, 1, 'T');
+  run(a, 5.6); run(b, 5.6); assert.equal(a.fr.length, 0); assert.equal(b.fr.length, 1, 'footman trained in 6/1.35 s');
+  assert(Sim.trainMul(b) > 1.34);
 });
-t('barracks trains up to 5 footmen, archery up to 4 archers, they cost gold', () => {
-  const g = mk(); build(g, 0, 'B'); build(g, 1, 'A'); g.gold = 9999; run(g, 80);
+t('farm no longer speeds up training', () => {
+  const a = mk(), b = mk(); build(a, 0, 'B'); build(b, 0, 'B'); build(b, 1, 'F'); run(a, 5.6); run(b, 5.6); assert.equal(b.fr.length, 0);
+});
+t('barracks trains up to 5 footmen, archery up to 4 archers, for free', () => {
+  const g = mk(); build(g, 0, 'B'); build(g, 1, 'A'); run(g, 80);
   assert.equal(g.fr.filter(f => f.type === 'footman').length, 5); assert.equal(g.fr.filter(f => f.type === 'archer').length, 4);
-  const g2 = mk(); build(g2, 0, 'B'); g2.gold = 0; g2.noIncome = true; // no gold: nothing is trained while broke
-  g2.gold = 0; run(g2, 6); assert(g2.fr.length <= 1);
+  const g2 = mk(); build(g2, 0, 'B'); g2.gold = 0; const gold0 = g2.gold; run(g2, 14);
+  assert(g2.fr.length >= 2, 'trains with no gold'); assert(g2.gold >= gold0, 'training never spends gold');
+});
+t('upgrades: cost more each level, max level 4, need gold', () => {
+  const g = mk(); build(g, 0, 'B'); g.gold = 9999;
+  const costs = []; for (let i = 0; i < 3; i++) { const g0 = g.gold; assert.equal(Sim.act(g, { a: 'u', s: 0 }), null); costs.push(g0 - g.gold); }
+  assert(costs[0] < costs[1] && costs[1] < costs[2], costs.join()); assert.deepEqual(costs, [55, 80, 115]);
+  assert.equal(g.bld[0].lvl, 4); assert.equal(Sim.act(g, { a: 'u', s: 0 }), 'max'); assert.equal(Sim.act(g, { a: 'u', s: 1 }), 'empty');
+  const h = mk(); build(h, 0, 'B'); h.gold = 10; assert.equal(Sim.act(h, { a: 'u', s: 0 }), 'gold'); assert.equal(h.bld[0].lvl, 1);
+});
+t('upgrade: barracks and archery get +1 unit per level', () => {
+  const g = mk(); build(g, 0, 'B'); build(g, 1, 'A'); Sim.act(g, { a: 'u', s: 0 }); Sim.act(g, { a: 'u', s: 0 }); Sim.act(g, { a: 'u', s: 1 }); run(g, 120);
+  assert.equal(g.fr.filter(f => f.type === 'footman').length, 7); assert.equal(g.fr.filter(f => f.type === 'archer').length, 5);
+});
+t('upgrade: towers do +20% damage per level and get more HP', () => {
+  const g = mk(); build(g, 12, 'a'); const tw = g.towers[6], hp0 = tw.max;
+  Sim.act(g, { a: 'u', s: 12 }); assert.equal(tw.lvl, 2); assert(tw.max > hp0 * 1.19 && tw.hp > hp0 * 1.19);
+  const e = addEnemy(g, 'brute', tw.x, tw.y + 3); e.tgt = { x: e.x, y: e.y, r: 0, hp: 1 }; e.rt = 1e9; run(g, 0.05);
+  assert(Math.abs((e.max - e.hp) - 8 * 1.2) < 1e-9, 'damage ' + (e.max - e.hp));
+});
+t('upgrade: farm gold, hut healing', () => {
+  const g = mk(); build(g, 0, 'F'); const i1 = Sim.income(g); Sim.act(g, { a: 'u', s: 0 }); assert(Math.abs(Sim.income(g) - i1 - 0.5) < 1e-9);
+  build(g, 1, 'H'); assert.equal(Sim.healMul(g.bld[1]), 1); Sim.act(g, { a: 'u', s: 1 }); assert.equal(Sim.healMul(g.bld[1]), 1.25);
+});
+t('selling returns half of everything invested, upgrades included', () => {
+  const g = mk(); build(g, 0, 'B'); Sim.act(g, { a: 'u', s: 0 }); const g0 = g.gold; Sim.act(g, { a: 's', s: 0 });
+  assert.equal(g.gold - g0, Math.floor((90 + 55) / 2)); assert.equal(g.bld[0], null);
+});
+t('catapult: boulders hit a whole group', () => {
+  const g = mk(); build(g, 14, 'c'); const tw = g.towers[8]; const es = [];
+  for (let i = 0; i < 4; i++) { const e = addEnemy(g, 'brute', tw.x + 5 + (i % 2) * 0.5, tw.y + 3 + (i >> 1) * 0.5); e.tgt = { x: e.x, y: e.y, r: 0, hp: 1 }; e.rt = 1e9; es.push(e); }
+  run(g, 0.1); assert(es.every(e => e.hp < e.max), 'all four hit by one boulder');
+  const far = addEnemy(g, 'brute', tw.x + 5, tw.y + 3 + 4); assert.equal(far.hp, far.max);
 });
 t('footmen leave through the gate and fight outside', () => {
   const g = mk(); build(g, 4, 'B'); g.gold = 9999; run(g, 14);
@@ -101,18 +145,53 @@ t('difficulty scales the swarm', () => {
 });
 t('replay code reproduces the game exactly', () => {
   const g = Sim.newGame({ seed: 12345, difficulty: 'hard' });
-  const plan = [[2, 'b', 12, 'a'], [100, 'b', 4, 'B'], [1500, 'b', 13, 'x'], [2400, 's', 12], [2401, 'b', 12, 'a'], [3000, 'g']];
+  const plan = [[2, 'b', 12, 'a'], [100, 'b', 4, 'B'], [1500, 'b', 15, 'x'], [1600, 'u', 4], [1700, 'u', 12], [2400, 's', 12], [2401, 'b', 12, 'a'], [3000, 'g']];
   let i = 0;
-  while (!g.over && g.tick < 60 * 600) { while (i < plan.length && plan[i][0] <= g.tick) { const p = plan[i++]; Sim.act(g, p[1] === 'g' ? { a: 'g' } : p[1] === 's' ? { a: 's', s: p[2] } : { a: 'b', s: p[2], k: p[3] }); } Sim.tick(g); }
-  const code = Sim.encodeReplay(g, 'Test Name!'); assert(/^SC1\.[0-9a-z]+\.TestName\./.test(code), code);
+  while (!g.over && g.tick < 60 * 600) { while (i < plan.length && plan[i][0] <= g.tick) { const p = plan[i++]; Sim.act(g, p[1] === 'g' ? { a: 'g' } : p[1] === 's' ? { a: 's', s: p[2] } : p[1] === 'u' ? { a: 'u', s: p[2] } : { a: 'b', s: p[2], k: p[3] }); } Sim.tick(g); }
+  const code = Sim.encodeReplay(g, 'Test Name!'); assert(/^SC2\.[0-9a-z]+\.TestName\./.test(code), code);
   const r = Sim.newReplay(Sim.decodeReplay(code)); while (Sim.replayTick(r));
   assert.equal(Sim.hash(r.g), Sim.hash(g)); assert.equal(r.g.tick, g.tick); assert.equal(Sim.score(r.g), Sim.score(g));
 });
 t('bad replay codes are rejected', () => {
-  for (const c of ['', 'x', 'SC1.a.b.c.d', 'SC1.zz.Name.10.nightmare.', 'SC1.1.Na.me.10.normal.', 'SC1.1.Name.10.normal.zz', 'CS1.1.Name.10.normal.']) assert.equal(Sim.decodeReplay(c), null, c);
-  assert(Sim.decodeReplay('SC1.1.Name.10.normal.0:b0B_a:g'));
+  for (const c of ['', 'x', 'SC2.a.b.c.d', 'SC2.zz.Name.10.nightmare.', 'SC2.1.Na.me.10.normal.', 'SC2.1.Name.10.normal.zz', 'CS2.1.Name.10.normal.', 'SC1.1.Name.10.normal.']) assert.equal(Sim.decodeReplay(c), null, c);
+  assert(Sim.decodeReplay('SC2.1.Name.10.normal.0:b0B_a:g_b:u2'));
 });
-t('score = 10 per second + 5 per kill', () => {
-  const g = mk(); run(g, 12); g.kills = 3; assert.equal(Sim.score(g), 120 + 15);
+t('score = 10 per second + 5 per kill + 100 per siege tower', () => {
+  const g = mk(); run(g, 12); g.kills = 3; assert.equal(Sim.score(g), 120 + 15); g.bossKills = 2; assert.equal(Sim.score(g), 120 + 15 + 200);
+});
+// ---- siege tower ----
+t('a siege tower arrives at 2:00 and then every 2:30', () => {
+  const g = Sim.newGame({ seed: 5 }); g.king.hp = g.king.max = 1e9; g.gate.hp = g.gate.max = 1e9;
+  assert.equal(Math.round(Sim.nextBoss(g)), 120);
+  const seen = []; for (let i = 0; i < 60 * 300; i++) { Sim.tick(g); if (g.bossN > seen.length) seen.push(Math.round(Sim.secs(g))); }
+  assert.deepEqual(seen, [120, 270]);
+});
+t('the siege tower rolls to a wall, docks and sends only a few raiders inside', () => {
+  for (const side of ['n', 'w', 'e']) {
+    const g = mk(); g.king.hp = g.king.max = 1e9; const b = Sim.spawnBoss(g, side); run(g, 45);
+    assert(b.docked, side + ' docked'); assert(b.boarded >= 3 && b.boarded <= 7 && b.boarded === b.boardMax, side + ' boarded ' + b.boarded);
+    assert(g.kills + g.en.filter(e => e.type === 'raider').length === b.boarded, 'every boarder is a raider inside or was killed there');
+    assert(!Sim.inCastle(b.x, b.y), 'tower stays outside the wall');
+  }
+});
+t('raiders inside the castle go for the king, not the gate', () => {
+  const g = mk(); Sim.spawnBoss(g, 'w'); run(g, 40);
+  assert.equal(g.gate.hp, Sim.GATE_HP, 'gate untouched'); assert(g.king.hp < Sim.KING_HP || g.en.some(e => e.type === 'raider'), 'raiders go for the king');
+});
+t('everything shoots raiders inside the castle before nearer enemies outside', () => {
+  const g = mk(); build(g, 13, 'a'); const tw = g.towers[7];
+  const out = addEnemy(g, 'brute', tw.x, tw.y + 2.2), inn = addEnemy(g, 'raider', tw.x, tw.y - 3.5);
+  inn.y = Math.min(inn.y, 12.5); inn.y = tw.y - 3; inn.x = 6.0; out.x = tw.x; out.y = tw.y + 1.5;
+  assert(Sim.inCastle(inn.x, inn.y), 'raider inside'); assert(Math.abs(inn.x - tw.x) < 4.6);
+  for (const e of [out, inn]) { e.rt = 1e9; e.tgt = { x: e.x, y: e.y, r: 0, hp: 1 }; }
+  run(g, 0.05); assert(inn.hp < inn.max, 'raider shot'); assert.equal(out.hp, out.max, 'closer outside enemy ignored');
+});
+t('the king and footmen also prefer raiders inside', () => {
+  const g = mk(); build(g, 4, 'B'); run(g, 14);
+  const e = addEnemy(g, 'raider', 6.6, 9.3); e.rt = 1e9; e.tgt = { x: e.x, y: e.y, r: 0, hp: 1 }; run(g, 0.5); assert(e.hp < e.max, 'king hits the raider');
+});
+t('killing a siege tower pays a bounty and counts as a boss kill', () => {
+  const g = mk(); const b = Sim.spawnBoss(g, 'n'); const g0 = g.gold; b.hp = 1; b.dead = true; run(g, 0.1);
+  assert.equal(g.bossKills, 1); assert(g.gold > g0 + 79); assert(!g.en.includes(b));
 });
 console.log(n + ' checks passed');

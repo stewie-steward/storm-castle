@@ -4,7 +4,7 @@
   'use strict';
   const DT = 1 / 60;
   const W = 12, H = 18;
-  const VERSION = 'rules 1';
+  const VERSION = 'rules 2';
 
   // ---- map (tile units) ----
   const CASTLE = { x0: 2.5, y0: 5, x1: 9.5, y1: 13 };      // wall centre lines
@@ -13,10 +13,12 @@
   const KING_POS = { x: 6, y: 9 };
   const WOOD = [{ x0: 0, y0: 0, x1: 2.2, y1: 9.6 }, { x0: 0, y0: 0, x1: 6.2, y1: 4.4 }]; // enemies are slower in the wood
   const WOOD_SLOW = 0.65;
-  // 6 building slots inside the courtyard, 8 tower slots on the walls (0-5 buildings, 6-13 towers)
+  // 6 building slots inside the courtyard, 8 small tower slots on the walls, 4 big ones in the corner towers
+  // (0-5 buildings, 6-13 small towers, 14-17 big towers: NW, NE, SW, SE)
   const BSLOTS = [{ x: 4, y: 6.7 }, { x: 8, y: 6.7 }, { x: 3.9, y: 9 }, { x: 8.1, y: 9 }, { x: 4, y: 11.2 }, { x: 8, y: 11.2 }];
-  const TSLOTS = [{ x: 4.5, y: 5 }, { x: 7.5, y: 5 }, { x: 2.5, y: 7.2 }, { x: 2.5, y: 10.8 }, { x: 9.5, y: 7.2 }, { x: 9.5, y: 10.8 }, { x: 3.9, y: 13 }, { x: 8.1, y: 13 }];
-  const NB = BSLOTS.length, NT = TSLOTS.length;
+  const TSLOTS = [{ x: 4.5, y: 5 }, { x: 7.5, y: 5 }, { x: 2.5, y: 7.2 }, { x: 2.5, y: 10.8 }, { x: 9.5, y: 7.2 }, { x: 9.5, y: 10.8 }, { x: 3.9, y: 13 }, { x: 8.1, y: 13 },
+    { x: 2.5, y: 5 }, { x: 9.5, y: 5 }, { x: 2.5, y: 13 }, { x: 9.5, y: 13 }];
+  const NB = BSLOTS.length, NT = TSLOTS.length, NS = 8;      // NS = number of small tower slots (the first NS of TSLOTS)
   // wall boxes (axis aligned): the south wall has a 1.6 wide gate gap
   const WALLS = [
     { x0: 2.5 - WT, y0: 5 - WT, x1: 9.5 + WT, y1: 5 + WT },
@@ -31,31 +33,40 @@
   // ---- balance ----
   const START_GOLD = 160, BASE_INCOME = 3.0, GATE_HP = 1000, KING_HP = 400;
   const DIFFICULTY = { easy: 0.75, normal: 1, hard: 1.3 };
-  const SCORE = { perSecond: 10, perKill: 5 };
+  const SCORE = { perSecond: 10, perKill: 5, perBoss: 100 };
+  const MAXLVL = 4, UPG_MUL = [0.6, 0.9, 1.3];               // upgrade from level n costs base cost x UPG_MUL[n-1]
+  const DMG_TABLE = [1, 1.2, 1.4, 1.6];                      // towers: +20% damage and HP per level
   const BUILD = {
-    barracks: { name: 'Barracks', code: 'B', tag: 'footmen', cost: 90, info: 'Trains footmen (up to 5) that hold the gate.' },
-    archery:  { name: 'Archery', code: 'A', tag: 'archers', cost: 110, info: 'Trains archers (up to 4) behind the gate.' },
-    farm:     { name: 'Farm', code: 'F', tag: 'train faster', cost: 80, info: '+30% training speed, +0.8 gold/s.' },
-    bowyer:   { name: 'Bowyer', code: 'W', tag: 'shoot faster', cost: 130, info: 'Better bows: towers and archers shoot 20% faster.' },
-    hut:      { name: 'Healing hut', code: 'H', tag: 'healing', cost: 100, info: 'Heals units, towers, gate and king nearby.' },
+    barracks: { name: 'Barracks', code: 'B', tag: 'footmen', cost: 90, info: 'Trains footmen for free that hold the gate.', up: '+1 footman' },
+    archery:  { name: 'Archery', code: 'A', tag: 'archers', cost: 110, info: 'Trains archers for free behind the gate.', up: '+1 archer' },
+    farm:     { name: 'Farm', code: 'F', tag: 'more gold', cost: 80, info: 'Brings 1.2 gold/s.', up: '+0.5 gold/s' },
+    tavern:   { name: 'Tavern', code: 'T', tag: 'train faster', cost: 90, info: 'Barracks and archery train 35% faster.', up: '+15% training speed' },
+    armory:   { name: 'Armory', code: 'R', tag: 'shoot faster', cost: 130, info: 'Towers and archers shoot 20% faster.', up: '+10% fire rate' },
+    hut:      { name: 'Healing hut', code: 'H', tag: 'healing', cost: 100, info: 'Heals units, towers, gate and king nearby.', up: '+25% healing' },
   };
-  const BORDER = ['barracks', 'archery', 'farm', 'bowyer', 'hut'];
+  const BORDER = ['barracks', 'archery', 'farm', 'tavern', 'armory', 'hut'];
   const TOWER = {
     arch: { name: 'Archer tower', code: 'a', tag: 'fast arrows', cost: 60, hp: 160, dmg: 8, cd: 0.8, rng: 4.6, info: 'Fast, light arrows.' },
-    xbow: { name: 'Crossbow tower', code: 'x', tag: 'heavy bolts', cost: 140, hp: 200, dmg: 36, cd: 2.2, rng: 6.5, info: 'Slow, heavy bolts, long range.' },
+    xbow: { name: 'Crossbow', code: 'x', tag: 'heavy bolts', cost: 160, hp: 320, dmg: 40, cd: 2.2, rng: 6.5, big: true, info: 'Slow, heavy bolts, long range.' },
+    cata: { name: 'Catapult', code: 'c', tag: 'area damage', cost: 240, hp: 300, dmg: 32, cd: 3.4, rng: 7.5, splash: 1.3, big: true, info: 'Boulders hit every enemy in a small area.' },
   };
-  const TORDER = ['arch', 'xbow'];
+  const TORDER = ['arch'], BIGORDER = ['xbow', 'cata'];
+  const TUP = '+20% damage and HP';
   const FRIEND = {
-    footman: { hp: 70, dmg: 8, cd: 0.8, spd: 1.9, r: 0.26, rng: 0, cost: 22, time: 6, cap: 5 },
-    archer:  { hp: 32, dmg: 7, cd: 0.9, spd: 1.6, r: 0.22, rng: 4.4, cost: 28, time: 7, cap: 4 },
+    footman: { hp: 70, dmg: 8, cd: 0.8, spd: 1.9, r: 0.26, rng: 0, time: 6, cap: 5 },
+    archer:  { hp: 32, dmg: 7, cd: 0.9, spd: 1.6, r: 0.22, rng: 4.4, time: 7, cap: 4 },
   };
   const ENEMY = {
     grunt:  { name: 'Grunt',  hp: 40,  dmg: 6,  cd: 1.0, spd: 1.25, r: 0.25, rng: 0, bounty: 3,  cost: 1,   from: 0,   w: 10 },
     runner: { name: 'Runner', hp: 22,  dmg: 4,  cd: 0.7, spd: 2.3,  r: 0.2,  rng: 0, bounty: 3,  cost: 1.3, from: 45,  w: 5 },
     bow:    { name: 'Archer', hp: 28,  dmg: 5,  cd: 1.3, spd: 1.0,  r: 0.22, rng: 4, bounty: 5,  cost: 2.5, from: 80,  w: 4 },
     brute:  { name: 'Brute',  hp: 260, dmg: 22, cd: 1.5, spd: 0.75, r: 0.42, rng: 0, bounty: 14, cost: 7,   from: 110, w: 3, gateMul: 2 },
+    // not in EORDER: only the siege tower brings raiders, straight over the wall
+    raider: { name: 'Raider', hp: 70,  dmg: 10, cd: 1.0, spd: 1.5,  r: 0.27, rng: 0, bounty: 6,  cost: 0,   from: 1e9, w: 0 },
+    siege:  { name: 'Siege tower', hp: 800, dmg: 0, cd: 99, spd: 0.5, r: 0.9, rng: 0, bounty: 80, cost: 0, from: 1e9, w: 0, boss: true },
   };
   const EORDER = ['grunt', 'runner', 'bow', 'brute'];
+  const BOSS = { first: 120, every: 150, gap: 3, firstGap: 1.5 };   // a siege tower at 2:00, then every 2:30
   const HEAL = { unit: 5, tower: 4, gate: 10, king: 5, range: 4.5 };
   const KING_ATK = { dmg: 10, cd: 0.7, rng: 1.3 };
   const MAX_ENEMIES = 260;
@@ -74,20 +85,26 @@
       king: { kind: 'king', x: KING_POS.x, y: KING_POS.y, r: 0.45, nx: 6, ny: 9, hp: KING_HP, max: KING_HP, cd: 0 },
       bld: new Array(NB).fill(null),      // { type, id, busy, prog }
       towers: new Array(NT).fill(null),   // { kind:'tower', type, x, y, r, hp, max, cd }
-      fr: [], en: [], fx: [], log: [],
+      fr: [], en: [], fx: [], log: [], bossN: 0, bossKills: 0,
     };
   }
   const secs = g => g.tick * DT;
 
   // ---- derived values ----
-  function countB(g, type) { let n = 0; for (const b of g.bld) if (b && b.type === type) n++; return n; }
-  const RATE_TABLE = [1, 1.2, 1.44, 1.728, 2.0736, 2.48832, 2.985984]; // 1.2^n (no Math.pow: not bit-exact across engines)
-  function rateMul(g) { return RATE_TABLE[countB(g, 'bowyer')]; }
-  function trainMul(g) { return 1 + 0.3 * countB(g, 'farm'); }
-  function income(g) { return BASE_INCOME + 0.8 * countB(g, 'farm'); }
+  const lv = it => it.lvl || 1;
+  function sumB(g, type, base, step) { let v = 0; for (const b of g.bld) if (b && b.type === type) v += base + step * (lv(b) - 1); return v; }
+  const rateMul = g => 1 + sumB(g, 'armory', 0.2, 0.1);        // towers and archers
+  const trainMul = g => 1 + sumB(g, 'tavern', 0.35, 0.15);
+  const income = g => BASE_INCOME + sumB(g, 'farm', 1.2, 0.5);
+  const healMul = b => 1 + 0.25 * (lv(b) - 1);
+  const capOf = (ft, lvl) => FRIEND[ft].cap + (lvl - 1);
+  const upgCost = (base, lvl) => lvl >= MAXLVL ? null : Math.round(base * UPG_MUL[lvl - 1] / 5) * 5;
+  const baseCost = (g, s) => s < NB ? BUILD[g.bld[s].type].cost : TOWER[g.towers[s - NB].type].cost;
+  const itemAt = (g, s) => s < NB ? g.bld[s] : g.towers[s - NB];
+  const isBig = s => s >= NB + NS;
 
   // ---- player actions (the only inputs; logged for replays) ----
-  // {a:'b', s:slot, k:code}  build; {a:'s', s:slot} sell; {a:'g'} repair / rebuild the gate
+  // {a:'b', s:slot, k:code}  build; {a:'s', s:slot} sell; {a:'u', s:slot} upgrade; {a:'g'} repair / rebuild the gate
   function act(g, a) {
     if (g.over) return 'over';
     const err = apply(g, a);
@@ -103,23 +120,33 @@
         if (g.bld[s]) return 'taken';
         if (g.gold < BUILD[type].cost) return 'gold';
         g.gold -= BUILD[type].cost; g.spentTotal += BUILD[type].cost;
-        g.bld[s] = { type, id: g.nextId++, busy: false, prog: 0, slot: s };
+        g.bld[s] = { type, id: g.nextId++, busy: false, prog: 0, slot: s, lvl: 1, inv: BUILD[type].cost };
       } else {
-        const type = TORDER.find(t => TOWER[t].code === a.k); if (!type) return 'type';
+        const type = (isBig(s) ? BIGORDER : TORDER).find(t => TOWER[t].code === a.k); if (!type) return 'type';
         const i = s - NB;
         if (g.towers[i]) return 'taken';
         if (g.gold < TOWER[type].cost) return 'gold';
         g.gold -= TOWER[type].cost; g.spentTotal += TOWER[type].cost;
         const T = TOWER[type];
-        g.towers[i] = { kind: 'tower', type, id: g.nextId++, x: TSLOTS[i].x, y: TSLOTS[i].y, r: 0.5, hp: T.hp, max: T.hp, cd: 0, slot: s };
+        g.towers[i] = { kind: 'tower', type, id: g.nextId++, x: TSLOTS[i].x, y: TSLOTS[i].y, r: isBig(s) ? 0.7 : 0.5, hp: T.hp, max: T.hp, cd: 0, slot: s, lvl: 1, inv: T.cost, big: !!T.big };
       }
       return null;
     }
     if (a.a === 's') {
       const s = a.s | 0;
-      if (s >= 0 && s < NB && g.bld[s]) { g.gold += Math.floor(BUILD[g.bld[s].type].cost / 2); g.bld[s] = null; return null; }
-      if (s >= NB && s < NB + NT && g.towers[s - NB]) { g.gold += Math.floor(TOWER[g.towers[s - NB].type].cost / 2); g.towers[s - NB] = null; return null; }
+      if (s >= 0 && s < NB + NT && itemAt(g, s)) { const it = itemAt(g, s); g.gold += Math.floor(it.inv / 2); if (s < NB) g.bld[s] = null; else g.towers[s - NB] = null; return null; }
       return 'empty';
+    }
+    if (a.a === 'u') {
+      const s = a.s | 0;
+      if (s < 0 || s >= NB + NT) return 'slot';
+      const it = itemAt(g, s); if (!it) return 'empty';
+      if (lv(it) >= MAXLVL) return 'max';
+      const c = upgCost(baseCost(g, s), lv(it));
+      if (g.gold < c) return 'gold';
+      g.gold -= c; g.spentTotal += c; it.inv += c; it.lvl = lv(it) + 1;
+      if (s >= NB) { const T = TOWER[it.type], nm = Math.round(T.hp * DMG_TABLE[it.lvl - 1]); it.hp += nm - it.max; it.max = nm; }
+      return null;
     }
     if (a.a === 'g') {
       const gt = g.gate, c = gateCost(g);
@@ -190,7 +217,7 @@
   }
 
   // ---- combat helpers ----
-  function fx(g, k, x0, y0, x1, y1, life) { if (g.fx.length < 220) g.fx.push({ k, x0, y0, x1, y1, age: 0, life: life || 0.18 }); }
+  function fx(g, k, x0, y0, x1, y1, life, age) { if (g.fx.length < 220) g.fx.push({ k, x0, y0, x1, y1, age: age || 0, life: life || 0.18 }); }
   function hurt(g, t, amount) {
     if (t.hp <= 0) return;
     t.hp -= amount;
@@ -229,10 +256,16 @@
   }
 
   // ---- unit logic ----
+  // enemies inside the castle (raiders from a siege tower) are attacked first by everything in range
   function nearestEnemy(g, x, y, range, insideOnly) {
-    let best = null, bd = range;
-    for (const e of g.en) { if (e.dead) continue; if (insideOnly && !inCastle(e.x, e.y)) continue; const d = dist(x, y, e.x, e.y); if (d < bd) { bd = d; best = e; } }
-    return best;
+    let best = null, bd = range, bin = null, bind = range;
+    for (const e of g.en) {
+      if (e.dead) continue;
+      const d = dist(x, y, e.x, e.y); if (d >= range) continue;
+      if (d < bind && inCastle(e.x, e.y)) { bind = d; bin = e; }
+      else if (!insideOnly && d < bd) { bd = d; best = e; }
+    }
+    return bin || best;
   }
   function stepMove(g, u, tx, ty, spd, enemy) {
     const dx = tx - u.x, dy = ty - u.y, d = Math.sqrt(dx * dx + dy * dy);
@@ -256,7 +289,7 @@
       const ft = b.type === 'barracks' ? 'footman' : 'archer', F = FRIEND[ft];
       const cnt = counts[b.id] || 0;
       if (!b.busy) {
-        if (cnt < F.cap && g.gold >= F.cost) { g.gold -= F.cost; g.spentTotal += F.cost; b.busy = true; b.prog = 0; }
+        if (cnt < capOf(ft, lv(b))) { b.busy = true; b.prog = 0; }   // units are free: the building's level caps them
       } else {
         b.prog += DT * tm;
         if (b.prog >= F.time) {
@@ -280,7 +313,7 @@
         const rp = rally(g, f);
         let t = null;
         if (f.type === 'footman') {
-          t = nearestEnemy(g, f.x, f.y, 3.2) || nearestEnemy(g, f.x, f.y, 99, true);
+          t = nearestEnemy(g, f.x, f.y, 99, true) || nearestEnemy(g, f.x, f.y, 3.2);
           if (t && !inCastle(t.x, t.y) && dist(t.x, t.y, rp[0], rp[1]) > 5.5) t = null; // leash
         } else {
           t = nearestEnemy(g, f.x, f.y, F.rng);
@@ -303,7 +336,7 @@
       }
     }
   }
-  function killReward(g, t) { if (t.dead && !t.counted) { t.counted = true; g.kills++; g.gold += ENEMY[t.type].bounty; } }
+  function killReward(g, t) { if (t.dead && !t.counted) { t.counted = true; g.kills++; g.gold += ENEMY[t.type].bounty; if (ENEMY[t.type].boss) { g.bossKills++; fx(g, 'boom', t.x, t.y, 0, 0, 1); } } }
 
   function enemyTarget(g, e) {
     const T = ENEMY[e.type], aggro = T.rng > 0 ? T.rng + 0.3 : 2.0;
@@ -311,13 +344,42 @@
     for (const f of g.fr) { if (f.dead) continue; const d = dist(e.x, e.y, f.x, f.y); if (d < bd) { bd = d; best = f; } }
     if (T.rng > 0) for (const t of g.towers) { if (!t) continue; const d = dist(e.x, e.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
     if (best) return best;
+    if (inCastle(e.x, e.y)) return g.king;       // raiders inside never bother with the gate
     return g.gate.hp > 0 ? g.gate : g.king;
   }
+  // a siege tower rolls up to a wall, docks, and sends a few raiders over it
+  function stepBoss(g, e, T) {
+    const D = e.dock, dx = D.x - e.x, dy = D.y - e.y, d = Math.sqrt(dx * dx + dy * dy);
+    if (d > 0.06) { e.docked = false; stepMove(g, e, D.x, D.y, T.spd * (inWood(e.x, e.y) ? WOOD_SLOW : 1), true); return; }
+    e.docked = true;
+    e.boardCd -= DT;
+    if (e.boardCd <= 0 && e.boarded < e.boardMax) {
+      e.boarded++; e.boardCd = BOSS.gap;
+      const R = ENEMY.raider, hpMul = 1 + secs(g) / 400, k = 0.55 + WT;
+      const x = D.side === 'w' ? 2.5 + k : D.side === 'e' ? 9.5 - k : D.x, y = D.side === 'n' ? 5 + k : D.y;
+      g.en.push({ id: g.nextId++, type: 'raider', x, y, px: x, py: y, r: R.r, hp: R.hp * hpMul, max: R.hp * hpMul, cd: 0.5, tgt: null, rt: 0, lane: 0 });
+      fx(g, 'boom', x, y, 0, 0, 0.4);
+    }
+  }
+  function spawnBoss(g, side) {
+    const T = ENEMY.siege, n = g.bossN++, q = g.rng(), r = g.rng();
+    if (!side) side = r < 0.4 ? 'n' : r < 0.7 ? 'w' : 'e';
+    let x, y, dock;
+    if (side === 'n') { x = 3.8 + q * 4.4; y = -1.2; dock = { x, y: 5 - WT - T.r - 0.05 }; }
+    else if (side === 'w') { x = -1.2; y = 6 + q * 5; dock = { x: 2.5 - WT - T.r - 0.05, y }; }
+    else { x = W + 1.2; y = 6 + q * 5; dock = { x: 9.5 + WT + T.r + 0.05, y }; }
+    dock.side = side;
+    const hp = T.hp * (1 + 0.3 * n) * (1 + secs(g) / 400);
+    g.en.push({ id: g.nextId++, type: 'siege', x, y, px: x, py: y, r: T.r, hp, max: hp, cd: 0, tgt: null, rt: 99, lane: 0, dock, docked: false, boardCd: BOSS.firstGap, boarded: 0, boardMax: 3 + Math.min(n, 4) });
+    return g.en[g.en.length - 1];
+  }
+  const nextBoss = g => BOSS.first + g.bossN * BOSS.every - secs(g);
   function stepEnemies(g) {
     for (const e of g.en) {
       e.px = e.x; e.py = e.y;
       const T = ENEMY[e.type];
       e.cd -= DT;
+      if (T.boss) { stepBoss(g, e, T); continue; }
       if (e.tgt && (e.tgt.dead || e.tgt.hp <= 0)) e.tgt = null;
       if (--e.rt <= 0) { e.rt = 10 + (e.id % 7); e.tgt = enemyTarget(g, e); }
       if (!e.tgt) e.tgt = enemyTarget(g, e);
@@ -348,7 +410,13 @@
       const e = nearestEnemy(g, t.x, t.y, T.rng);
       if (!e) continue;
       t.cd = T.cd / rm;
-      hurt(g, e, T.dmg);
+      const dm = T.dmg * DMG_TABLE[lv(t) - 1];
+      if (T.splash) {
+        for (const o of g.en) if (!o.dead && (o === e || dist(e.x, e.y, o.x, o.y) <= T.splash)) { hurt(g, o, dm); killReward(g, o); }
+        fx(g, 'rock', t.x, t.y, e.x, e.y, 0.3); fx(g, 'splash', e.x, e.y, 0, 0, 0.45, -0.3);
+        continue;
+      }
+      hurt(g, e, dm);
       fx(g, t.type === 'xbow' ? 'bolt' : 'arrow', t.x, t.y, e.x, e.y);
       killReward(g, e);
     }
@@ -358,7 +426,7 @@
   function stepHuts(g) {
     for (const b of g.bld) {
       if (!b || b.type !== 'hut') continue;
-      const p = BSLOTS[b.slot], R = HEAL.range, d = DT;
+      const p = BSLOTS[b.slot], R = HEAL.range, d = DT * healMul(b);
       for (const f of g.fr) if (dist(p.x, p.y, f.x, f.y) <= R) f.hp = Math.min(f.max, f.hp + HEAL.unit * d);
       for (const t of g.towers) if (t && dist(p.x, p.y, t.x, t.y) <= R) t.hp = Math.min(t.max, t.hp + HEAL.tower * d);
       if (g.gate.hp > 0 && dist(p.x, p.y, g.gate.x, g.gate.y) <= R) g.gate.hp = Math.min(g.gate.max, g.gate.hp + HEAL.gate * d);
@@ -390,7 +458,7 @@
     // enemies come in swarms without a break: spend a budget that grows over time
     if (!g.noSpawn) {
       g.budget += (0.4 + 0.009 * secs(g)) * DIFFICULTY[g.difficulty] * DT;
-      if (g.tick % 60 === 0) spawnWave(g);
+      if (g.tick % 60 === 0) { if (nextBoss(g) <= 0) spawnBoss(g); spawnWave(g); }
     }
     stepTowers(g, rm);
     stepHuts(g);
@@ -406,26 +474,26 @@
     if (g.fx.length && g.fx[0].age > g.fx[0].life) g.fx = g.fx.filter(f => f.age <= f.life);
   }
 
-  function score(g) { return Math.floor(secs(g) * SCORE.perSecond) + g.kills * SCORE.perKill; }
+  function score(g) { return Math.floor(secs(g) * SCORE.perSecond) + g.kills * SCORE.perKill + g.bossKills * SCORE.perBoss; }
 
-  // ---- replay code: SC1.<seed36>.<name>.<end tick36>.<difficulty>.<moves> ----
-  // moves: "<tick36>:<b|s|g><slot36><code>" joined by "_"
+  // ---- replay code: SC2.<seed36>.<name>.<end tick36>.<difficulty>.<moves> ----
+  // moves: "<tick36>:<b|s|u|g><slot36><code>" joined by "_"
   function encodeReplay(g, name) {
     const nm = String(name || 'King').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'King';
     const mv = g.log.map(e => e[0].toString(36) + ':' + e[1] + (e[1] === 'g' ? '' : e[2].toString(36)) + e[3]).join('_');
-    return ['SC1', g.seed.toString(36), nm, g.tick.toString(36), g.difficulty, mv].join('.');
+    return ['SC2', g.seed.toString(36), nm, g.tick.toString(36), g.difficulty, mv].join('.');
   }
   function decodeReplay(code) {
     const p = String(code || '').trim().split('.');
-    if (p.length !== 6 || p[0] !== 'SC1') return null;
+    if (p.length !== 6 || p[0] !== 'SC2') return null;
     const seed = parseInt(p[1], 36), end = parseInt(p[3], 36);
     if (!isFinite(seed) || !isFinite(end) || !DIFFICULTY[p[4]] || !/^[A-Za-z0-9]{1,12}$/.test(p[2])) return null;
     const ev = [];
     if (p[5]) for (const tok of p[5].split('_')) {
-      const m = /^([0-9a-z]+):([bsg])([0-9a-z]?)([A-Za-z]?)$/.exec(tok); if (!m) return null;
+      const m = /^([0-9a-z]+):([bsgu])([0-9a-z]?)([A-Za-z]?)$/.exec(tok); if (!m) return null;
       const t = parseInt(m[1], 36);
       if (m[2] === 'g') ev.push([t, { a: 'g' }]);
-      else if (m[2] === 's') ev.push([t, { a: 's', s: parseInt(m[3], 36) }]);
+      else if (m[2] === 's' || m[2] === 'u') ev.push([t, { a: m[2], s: parseInt(m[3], 36) }]);
       else ev.push([t, { a: 'b', s: parseInt(m[3], 36), k: m[4] }]);
     }
     return { seed, end, name: p[2], difficulty: p[4], events: ev };
@@ -450,7 +518,7 @@
   const RANKS = [{ name: 'Emperor', stars: 4 }, { name: 'Duke', stars: 3 }, { name: 'Knight', stars: 2 }];
   const rankOf = place => place === 1 ? RANKS[0] : place <= 3 ? RANKS[1] : RANKS[2];
 
-  const api = { VERSION, DT, W, H, CASTLE, WT, GATE, KING_POS, WOOD, BSLOTS, TSLOTS, NB, NT, WALLS, GATEBOX, BUILD, BORDER, TOWER, TORDER, FRIEND, ENEMY, EORDER, HEAL, DIFFICULTY, SCORE, START_GOLD, GATE_HP, KING_HP,
+  const api = { VERSION, DT, W, H, CASTLE, WT, GATE, KING_POS, WOOD, TUP, BSLOTS, TSLOTS, NB, NT, NS, BIGORDER, MAXLVL, DMG_TABLE, BOSS, capOf, upgCost, baseCost, itemAt, isBig, healMul, nextBoss, spawnBoss, WALLS, GATEBOX, BUILD, BORDER, TOWER, TORDER, FRIEND, ENEMY, EORDER, HEAL, DIFFICULTY, SCORE, START_GOLD, GATE_HP, KING_HP,
     newGame, tick, act, apply, gateCost, income, rateMul, trainMul, score, secs, encodeReplay, decodeReplay, newReplay, replayTick, hash, rankOf, RANKS, mulberry32, inCastle, waypoint, inWood };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
 })(typeof self !== 'undefined' ? self : this);
