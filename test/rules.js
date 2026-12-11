@@ -180,14 +180,14 @@ t('replay code reproduces the game exactly', () => {
   const plan = [[2, 'b', 12, 'a'], [3, 'b', 13, 'a'], [100, 'b', 4, 'B'], [101, 'b', 5, 'A'], [1500, 'b', 15, 'x'], [1600, 'u', 4], [1700, 'u', 12], [2400, 's', 12], [2401, 'b', 12, 'a'], [3000, 'g'], [3600, 'b', 9, 'a'], [3900, 'b', 11, 'a'], [4300, 'u', 5], [4800, 'b', 2, 'F'], [5200, 'u', 15], [5600, 'b', 3, 'R'], [5700, 'b', 6, 'o'], [5800, 'b', 7, 'o'], [5900, 'b', 1, 'T'], [6000, 'g']];
   let i = 0;
   while (!g.over && g.tick < 60 * 600) { while (i < plan.length && plan[i][0] <= g.tick) { const p = plan[i++]; Sim.act(g, p[1] === 'g' ? { a: 'g' } : p[1] === 's' ? { a: 's', s: p[2] } : p[1] === 'u' ? { a: 'u', s: p[2] } : { a: 'b', s: p[2], k: p[3] }); } Sim.tick(g); }
-  const code = Sim.encodeReplay(g, 'Test Name!'); assert(/^SC3\.[0-9a-z]+\.TestName\./.test(code), code);
+  const code = Sim.encodeReplay(g, 'Test Name!'); assert(/^SC4\.[0-9a-z]+\.TestName\./.test(code), code);
   const r = Sim.newReplay(Sim.decodeReplay(code)); while (Sim.replayTick(r));
   assert(g.bossN >= 1 && g.tick > 60 * 120, 'the replayed game reaches the first siege tower (tick ' + g.tick + ')');
   assert.equal(Sim.hash(r.g), Sim.hash(g)); assert.equal(r.g.tick, g.tick); assert.equal(Sim.score(r.g), Sim.score(g));
 });
 t('bad replay codes are rejected', () => {
-  for (const c of ['', 'x', 'SC3.a.b.c.d', 'SC3.zz.Name.10.nightmare.', 'SC3.1.Na.me.10.normal.', 'SC3.1.Name.10.normal.zz', 'CS2.1.Name.10.normal.', 'SC2.1.Name.10.normal.', 'SC1.1.Name.10.normal.']) assert.equal(Sim.decodeReplay(c), null, c);
-  assert(Sim.decodeReplay('SC3.1.Name.10.normal.0:b0B_a:g_b:u2'));
+  for (const c of ['', 'x', 'SC4.a.b.c.d', 'SC4.zz.Name.10.nightmare.', 'SC4.1.Na.me.10.normal.', 'SC4.1.Name.10.normal.zz', 'CS2.1.Name.10.normal.', 'SC2.1.Name.10.normal.', 'SC1.1.Name.10.normal.']) assert.equal(Sim.decodeReplay(c), null, c);
+  assert(Sim.decodeReplay('SC4.1.Name.10.normal.0:b0B_a:g_b:u2'));
 });
 t('score = 10 per second + 5 per kill + 100 per siege tower', () => {
   const g = mk(); run(g, 12); g.kills = 3; assert.equal(Sim.score(g), 120 + 15); g.bossKills = 2; assert.equal(Sim.score(g), 120 + 15 + 200);
@@ -309,9 +309,76 @@ t('when the front of a queue dies the next enemies step up (no deadlock)', () =>
   assert(es.filter(e => !e.dead && e.eng).length >= 2, 'new attackers took the free spots');
 });
 t('melee enemies outside a closed gate do not chase soldiers behind the wall', () => {
-  const g = mk(); build(g, 4, 'A'); run(g, 8); assert(g.fr.length >= 1); const f = g.fr[0]; assert(Sim.inCastle(f.x, f.y));
-  const e = addEnemy(g, 'grunt', f.x - 1.0, 14.6); e.hp = e.max = 1e5; run(g, 3);
-  assert(e.tgt && e.tgt.kind === 'gate', 'targets the gate, not the archer behind it');
+  const g = mk(); build(g, 4, 'B'); while (!g.fr.length) Sim.tick(g); const f = g.fr[0]; assert(Sim.inCastle(f.x, f.y));   // a fresh footman, still inside
+  const e = addEnemy(g, 'grunt', f.x - 0.4, 13.9); e.hp = e.max = 1e5; for (let i = 0; i < 20; i++) Sim.tick(g);
+  assert(e.tgt && e.tgt.kind === 'gate', 'targets the gate, not the footman behind it');
+});
+// ---- round 4: wall archers, crossbow and catapult aim, off-screen enemy archers ----
+const onWall = f => { const L = Sim.CASTLE, w = Sim.WT + 0.01; return (Math.abs(f.x - L.x0) < w || Math.abs(f.x - L.x1) < w) && f.y >= L.y0 - w && f.y <= L.y1 + w || (Math.abs(f.y - L.y0) < w || Math.abs(f.y - L.y1) < w) && f.x >= L.x0 - w && f.x <= L.x1 + w; };
+t('wall posts: front posts beside the gate first, none on a tower place or in the gate gap', () => {
+  assert(Sim.NWALLPOSTS >= 16, 'wall posts ' + Sim.NWALLPOSTS);
+  for (let i = 0; i < Sim.NWALLPOSTS; i++) {
+    const p = Sim.POSTS[i]; assert(onWall(p), 'post ' + i + ' on the wall');
+    for (const t of Sim.TSLOTS) assert(Math.sqrt((p.x - t.x) ** 2 + (p.y - t.y) ** 2) > 0.7, 'post ' + i + ' clear of tower place');
+    assert(!(Math.abs(p.x - 6) < 0.9 && Math.abs(p.y - 13) < 0.5), 'not in the gate gap');
+    if (i) assert(Sim.POSTS[i].s >= Sim.POSTS[i - 1].s, 'posts run away from the gate');
+  }
+  assert(Sim.POSTS[0].y === 13 && Math.abs(Sim.POSTS[0].x - 6) < 1.3, 'first post beside the gate');
+});
+t('archers walk up onto the wall, 4 stand beside the gate, more spread round the back, nobody on a tower place', () => {
+  const g = mk(); build(g, 5, 'A'); run(g, 40); const a = g.fr.filter(f => f.type === 'archer'); assert.equal(a.length, 4);
+  for (const f of a) { assert(onWall(f), 'on the wall ' + f.x.toFixed(2) + ',' + f.y.toFixed(2)); assert(f.post < 4, 'front posts'); }
+  assert(a.every(f => f.y > 11), 'the first four stand near the gate (south wall and the lower side walls)');
+  g.gold = 99999; for (let i = 0; i < 8; i++) Sim.act(g, { a: 'u', s: 5 }); g.gold = 99999; Sim.act(g, { a: 'b', s: 4, k: 'A' }); g.gold = 99999; for (let i = 0; i < 8; i++) Sim.act(g, { a: 'u', s: 4 });
+  run(g, 120); const b = g.fr.filter(f => f.type === 'archer'); assert(b.length >= 18, 'archers ' + b.length);
+  assert(b.some(f => f.y < 9), 'with many archers some stand on the back (north) half'); assert(new Set(b.map(f => f.post)).size === b.length, 'one archer per post');
+  for (const f of b) for (const t of Sim.TSLOTS) if (f.post < Sim.NWALLPOSTS) assert(Math.sqrt((f.x - t.x) ** 2 + (f.y - t.y) ** 2) > 0.5, 'standing on a tower place');
+});
+t('when a front archer dies exactly the rearmost archer takes his post', () => {
+  const g = mk(); g.gold = 9999; build(g, 5, 'A'); build(g, 4, 'A'); g.gold = 99999; for (let i = 0; i < 3; i++) { Sim.act(g, { a: 'u', s: 5 }); Sim.act(g, { a: 'u', s: 4 }); }
+  run(g, 100); const a = g.fr.filter(f => f.type === 'archer'); assert(a.length >= 10);
+  const before = new Map(a.map(f => [f, f.post])); const front = a.find(f => f.post === 1), rear = a.reduce((m, f) => f.post > m.post ? f : m, a[0]);
+  front.hp = 0; front.dead = true; run(g, 0.05);
+  const moved = a.filter(f => !f.dead && f.post !== before.get(f)); assert.equal(moved.length, 1, 'only one archer changed post'); assert.equal(moved[0], rear); assert.equal(rear.post, 1);
+});
+t('melee enemies do not chase archers on the wall, enemy archers still shoot them', () => {
+  const g = mk(); build(g, 5, 'A'); run(g, 40); const f = g.fr.find(f => f.type === 'archer'); const hp0 = f.hp;
+  const e = addEnemy(g, 'grunt', f.x, f.y + 1.6); e.hp = e.max = 1e5; run(g, 3); assert(e.tgt && e.tgt.kind === 'gate', 'grunt goes for the gate'); assert.equal(f.hp, hp0);
+  const b = addEnemy(g, 'bow', f.x, f.y + 3); b.hp = b.max = 1e5; run(g, 4); assert(f.hp < hp0, 'enemy archer hits the wall archer');
+});
+t('archers never leave the wall, even with enemies at the gate (no sloshing in front of the gate)', () => {
+  const g = mk(); build(g, 5, 'A'); run(g, 40); const a = g.fr.filter(f => f.type === 'archer'), p0 = a.map(f => [f.x, f.y]);
+  for (let i = 0; i < 12; i++) addEnemy(g, 'grunt', 4.5 + i * 0.25, 15 + (i % 3) * 0.5).hp = 1e5;
+  run(g, 15); a.forEach((f, i) => assert(Math.abs(f.x - p0[i][0]) < 0.1 && Math.abs(f.y - p0[i][1]) < 0.1, 'archer stayed on his post'));
+});
+t('with the maximum number of archers every one has a distinct, finite spot', () => {
+  const g = mk(); g.gold = 99999; for (let s = 0; s < 6; s++) { build(g, s, 'A'); for (let i = 0; i < 8; i++) assert.equal(Sim.act(g, { a: 'u', s }), null); }
+  g.gate.hp = g.gate.max = 1e9; run(g, 8 * 12); const a = g.fr.filter(f => f.type === 'archer'); assert.equal(a.length, 72);
+  for (const f of a) assert(isFinite(f.x) && isFinite(f.y) && f.x > 2 && f.x < 10 && f.y > 4.5 && f.y < 13.5, 'in the castle area');
+  assert(Sim.POSTS.length >= 72, 'enough posts'); assert.equal(new Set(a.map(f => f.post)).size, 72, 'one archer per post');
+});
+t('crossbow shoots the farthest enemy in range, catapult the biggest group', () => {
+  const g = mk(); g.gold = 9999; build(g, 16, 'x'); const x = g.towers[10]; assert.equal(x.type, 'xbow');
+  const near = addEnemy(g, 'grunt', x.x + 1, x.y + 2), far = addEnemy(g, 'grunt', x.x + 1, x.y + 5.5), out = addEnemy(g, 'grunt', x.x + 1, x.y + 8);
+  assert.equal(Sim.towerTarget(g, x, Sim.TOWER.xbow), far); near.dead = true; far.dead = true; assert.equal(Sim.towerTarget(g, x, Sim.TOWER.xbow), null);
+  const g2 = mk(); g2.gold = 9999; build(g2, 17, 'c'); const c = g2.towers[11]; assert.equal(c.type, 'cata');
+  const lone = addEnemy(g2, 'grunt', c.x - 3, c.y + 2); const grp = []; for (let i = 0; i < 5; i++) grp.push(addEnemy(g2, 'grunt', c.x - 2 + i * 0.2, c.y + 6)); const nearer = addEnemy(g2, 'grunt', c.x - 1, c.y + 1);
+  const pick = Sim.towerTarget(g2, c, Sim.TOWER.cata); assert(grp.includes(pick), 'aims into the group, not at the nearest or the lone one'); assert(pick !== lone && pick !== nearer);
+});
+t('raiders inside the castle are shot first by crossbow and catapult', () => {
+  const g = mk(); g.gold = 9999; build(g, 16, 'x'); build(g, 17, 'c'); const x = g.towers[10], c = g.towers[11];
+  addEnemy(g, 'grunt', 5, 17); const r = addEnemy(g, 'raider', 6, 11); for (let i = 0; i < 4; i++) addEnemy(g, 'grunt', 7, 15 + i * 0.1);
+  assert.equal(Sim.towerTarget(g, x, Sim.TOWER.xbow), r); assert.equal(Sim.towerTarget(g, c, Sim.TOWER.cata), r);
+});
+t('enemy archers cannot shoot from off the map: they walk in first', () => {
+  const g = mk(); build(g, 8, 'a'); build(g, 10, 'a'); const hp0 = g.towers[2].hp;
+  const w = addEnemy(g, 'bow', -0.8, 7.2), e = addEnemy(g, 'bow', Sim.W + 0.8, 7.2); w.hp = w.max = e.hp = e.max = 1e6;
+  let hit = false; for (let i = 0; i < 60 * 12; i++) { Sim.tick(g); if ((w.x < 0 || e.x > Sim.W) && (g.towers[2].hp < hp0 || g.towers[4].hp < hp0)) hit = true; }
+  assert(!hit, 'no damage while off the map'); assert(w.x >= 0 && e.x <= Sim.W, 'they walked onto the map'); assert(g.towers[2].hp < hp0 || g.towers[4].hp < hp0, 'then they shoot');
+});
+t('the gate gap is still passable after the wall got thicker', () => {
+  const g = mk(); g.gate.hp = 0; const e = addEnemy(g, 'grunt', 6, 16); run(g, 14); assert(Sim.inCastle(e.x, e.y), 'came through the broken gate'); build(g, 4, 'B'); run(g, 20);
+  const f = g.fr[0]; assert(f && isFinite(f.x));
 });
 t('an enemy keeps its soldier target instead of flip-flopping with the gate', () => {
   const g = mk(); build(g, 4, 'B'); run(g, 14); const f = g.fr[0]; const e = addEnemy(g, 'grunt', f.x + 1.2, f.y + 0.6); e.hp = e.max = 1e5;

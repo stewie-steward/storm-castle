@@ -4,11 +4,12 @@
   'use strict';
   const DT = 1 / 60;
   const W = 12, H = 18;
-  const VERSION = 'rules 3';
+  const VERSION = 'rules 4';
 
   // ---- map (tile units) ----
   const CASTLE = { x0: 2.5, y0: 5, x1: 9.5, y1: 13 };      // wall centre lines
-  const WT = 0.25;                                          // half wall thickness
+  const WT = 0.32;                                          // half wall thickness (wide enough for archers to stand on top)
+  const GY_IN = 13 - WT - 0.45, GY_OUT = 14.1;    // waypoints just inside and just outside the gate
   const GATE = { x: 6, y: 13, w: 1.6, r: 0.85 };
   const KING_POS = { x: 6, y: 9 };
   const WOOD = [{ x0: 0, y0: 0, x1: 2.2, y1: 9.6 }, { x0: 0, y0: 0, x1: 6.2, y1: 4.4 }]; // enemies are slower in the wood
@@ -30,6 +31,36 @@
   const GATEBOX = { x0: 6 - GATE.w / 2, y0: 13 - WT, x1: 6 + GATE.w / 2, y1: 13 + WT };
   const NAVR = { x0: 1.5, y0: 4.1, x1: 10.5, y1: 13.95 };    // detour rectangle around the castle
 
+  // ---- archer posts on the wall walk ----
+  // Walking the wall loop away from the gate (both ways at once) gives posts 0.5 apart that keep clear of every tower place
+  // (built or empty) and of the gate gap. Front posts first; the more archers, the further round the back they stand.
+  // Overflow (more archers than wall posts): a second row just inside the wall.
+  const POST_STEP = 0.5;
+  function loopPoint(s, side, off) {         // s = distance from the gate along the wall loop; side -1 = west, +1 = east; off = inward offset
+    const hw = (CASTLE.x1 - CASTLE.x0) / 2, h = CASTLE.y1 - CASTLE.y0, cx = (CASTLE.x0 + CASTLE.x1) / 2;
+    if (s <= hw) return [cx + side * s, CASTLE.y1 - off];
+    if (s <= hw + h) return [cx + side * (hw - off), CASTLE.y1 - (s - hw)];
+    return [cx + side * (hw - (s - hw - h)), CASTLE.y0 + off];
+  }
+  function buildPosts() {
+    const hw = (CASTLE.x1 - CASTLE.x0) / 2, h = CASTLE.y1 - CASTLE.y0, total = hw + h + hw;
+    const wall = [], inner = [];
+    for (let k = 0; ; k++) {
+      const s = GATE.w / 2 + 0.3 + k * POST_STEP; if (s > total + 1e-9) break;
+      for (const side of [-1, 1]) {
+        if (side === 1 && Math.abs(s - total) < 1e-9) continue;       // both loops meet on the north wall
+        const q = loopPoint(s, side, 0); let ok = true;
+        for (let i = 0; i < TSLOTS.length; i++) { const t = TSLOTS[i], c = i >= NS ? 0.95 : 0.78, dx = q[0] - t.x, dy = q[1] - t.y; if (dx * dx + dy * dy < c * c) { ok = false; break; } }
+        if (ok) wall.push({ x: q[0], y: q[1], s, side });
+        const o = loopPoint(s, side, WT + 0.4);
+        if (Math.abs(o[0] - GATE.x) > 1.3 || o[1] < CASTLE.y1 - 1) inner.push({ x: o[0], y: o[1], s, side, row: 2 });
+      }
+    }
+    return wall.concat(inner);
+  }
+  const POSTS = buildPosts();
+  const NWALLPOSTS = POSTS.filter(p => !p.row).length;
+
   // ---- balance ----
   const START_GOLD = 160, BASE_INCOME = 3.0, GATE_HP = 1000, KING_HP = 400;
   const DIFFICULTY = { easy: 0.75, normal: 1, hard: 1.3 };
@@ -38,7 +69,7 @@
   const DMG_TABLE = [1, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6];           // towers: +20% damage and HP per level (literal table, no Math.pow in the sim)
   const BUILD = {
     barracks: { name: 'Barracks', code: 'B', tag: 'footmen', cost: 90, info: 'Trains footmen for free that hold the gate.', up: '+1 footman' },
-    archery:  { name: 'Archery', code: 'A', tag: 'archers', cost: 110, info: 'Trains archers for free behind the gate.', up: '+1 archer' },
+    archery:  { name: 'Archery', code: 'A', tag: 'archers', cost: 110, info: 'Trains archers for free. They man the walls, nearest the gate first.', up: '+1 archer' },
     farm:     { name: 'Farm', code: 'F', tag: 'more gold', cost: 80, info: 'Brings 1.2 gold/s.', up: '+0.5 gold/s' },
     tavern:   { name: 'Tavern', code: 'T', tag: 'better soldiers', cost: 90, info: 'Makes your footmen and archers stronger.', up: '+10% soldier damage and HP' },
     armory:   { name: 'Armory', code: 'R', tag: 'better towers', cost: 130, info: 'Makes all your towers stronger.', up: '+10% tower damage and HP' },
@@ -48,8 +79,8 @@
   const TOWER = {
     arch: { name: 'Archer tower', code: 'a', tag: 'fast arrows', cost: 60, hp: 160, dmg: 8, cd: 0.8, rng: 4.6, info: 'Fast, light arrows.' },
     oil:  { name: 'Oil cauldron', code: 'o', tag: 'short range', cost: 80, hp: 200, dmg: 14, cd: 1.5, rng: 2.8, splash: 1.0, oil: true, info: 'Pours boiling oil on everything at the wall foot. Short range, hits groups.' },
-    xbow: { name: 'Crossbow', code: 'x', tag: 'heavy bolts', cost: 160, hp: 320, dmg: 40, cd: 2.2, rng: 6.5, big: true, info: 'Slow, heavy bolts, long range.' },
-    cata: { name: 'Catapult', code: 'c', tag: 'area damage', cost: 240, hp: 300, dmg: 32, cd: 3.4, rng: 7.5, splash: 1.3, big: true, info: 'Boulders hit every enemy in a small area.' },
+    xbow: { name: 'Crossbow', code: 'x', tag: 'heavy bolts', cost: 160, hp: 320, dmg: 40, cd: 2.2, rng: 6.5, big: true, aim: 'far', info: 'Slow, heavy bolts, long range. Shoots the enemy farthest away.' },
+    cata: { name: 'Catapult', code: 'c', tag: 'area damage', cost: 240, hp: 300, dmg: 32, cd: 3.4, rng: 7.5, splash: 1.3, big: true, aim: 'group', info: 'Boulders hit every enemy in a small area. Aims at the biggest group.' },
   };
   const TORDER = ['arch', 'oil'], BIGORDER = ['xbow', 'cata'];
   const TUP = '+20% damage and HP';
@@ -84,7 +115,7 @@
     return {
       seed, difficulty, rng: mulberry32(seed), tick: 0, over: false, noSpawn: !!opts.noSpawn,
       gold: START_GOLD, budget: 0, nextId: 1, kills: 0, spentTotal: 0,
-      gate: { kind: 'gate', x: GATE.x, y: GATE.y, r: GATE.r, nx: 6, ny: 14.1, hp: GATE_HP, max: GATE_HP },
+      gate: { kind: 'gate', x: GATE.x, y: GATE.y, r: GATE.r, nx: 6, ny: GY_OUT, hp: GATE_HP, max: GATE_HP },
       king: { kind: 'king', x: KING_POS.x, y: KING_POS.y, r: 0.45, nx: 6, ny: 9, hp: KING_HP, max: KING_HP, cd: 0 },
       bld: new Array(NB).fill(null),      // { type, id, busy, prog }
       towers: new Array(NT).fill(null),   // { kind:'tower', type, x, y, r, hp, max, cd }
@@ -202,12 +233,12 @@
   function waypoint(g, px, py, tx, ty, enemy) {
     const pin = inCastle(px, py), tin = inCastle(tx, ty);
     const gateOpenFor = !enemy || g.gate.hp <= 0;
-    if (pin && !tin) { if (py < 12.75 && !(Math.abs(px - 6) < 0.5 && py > 12.2)) return [6, 12.3]; return [tx, ty]; }
+    if (pin && !tin) { if (py < 13 - WT && !(Math.abs(px - 6) < 0.5 && py > GY_IN - 0.1)) return [6, GY_IN]; return [tx, ty]; }
     if (!pin && tin) {
-      if (!gateOpenFor) return [6, 14.1];
-      if (py > 13.3 && Math.abs(px - 6) < 0.7) return [6, 12.3];
-      if (py >= 12.75 && py <= 13.3 && Math.abs(px - 6) < 0.8) return [tx, ty];
-      return waypoint(g, px, py, 6, 14.0, enemy);
+      if (!gateOpenFor) return [6, GY_OUT];
+      if (py > 13 + WT + 0.05 && Math.abs(px - 6) < 0.7) return [6, GY_IN];
+      if (py >= 13 - WT && py <= 13 + WT + 0.05 && Math.abs(px - 6) < 0.8) return [tx, ty];
+      return waypoint(g, px, py, 6, 13 + WT + 0.75, enemy);
     }
     if (pin && tin) return [tx, ty];
     if (!segHitsRect(px, py, tx, ty, NAVR)) return [tx, ty];
@@ -271,6 +302,26 @@
     }
     return bin || best;
   }
+  // crossbows shoot the enemy farthest away, catapults the one with the most enemies around it (within the boulder's splash);
+  // raiders inside the castle always come first. Strict comparisons, first in list order wins ties: deterministic.
+  function towerTarget(g, t, T) {
+    let inside = false;
+    for (const e of g.en) if (!e.dead && inCastle(e.x, e.y) && dist(t.x, t.y, e.x, e.y) < T.rng) { inside = true; break; }
+    let best = null, bs = -1, bd = 1e9;
+    for (const e of g.en) {
+      if (e.dead || (inside && !inCastle(e.x, e.y))) continue;
+      const d = dist(t.x, t.y, e.x, e.y); if (d >= T.rng) continue;
+      let sc = d;
+      if (T.aim === 'group') {
+        sc = 0; const r2 = T.splash * T.splash;
+        for (const o of g.en) { if (o.dead) continue; const dx = o.x - e.x, dy = o.y - e.y; if (dx * dx + dy * dy <= r2) sc++; }
+        if (sc < bs || (sc === bs && d >= bd)) continue;    // fewer in the blast, or the same but farther from the tower
+        bd = d;
+      } else if (sc <= bs) continue;
+      bs = sc; best = e;
+    }
+    return best;
+  }
   function stepMove(g, u, tx, ty, spd, enemy) {
     const dx = tx - u.x, dy = ty - u.y, d = Math.sqrt(dx * dx + dy * dy);
     if (d < 1e-6) return;
@@ -281,7 +332,29 @@
     // footmen hold outside the gate, archers behind it; spread by their index
     const i = f.idx;
     if (f.type === 'footman') return [6 + ((i % 5) - 2) * 0.7, 14.5 + Math.floor(i / 5) * 0.6];
-    return [6 + ((i % 4) - 1.5) * 0.85, 12.1 - Math.floor(i / 4) * 0.5];
+    const p = POSTS[f.post] || POSTS[POSTS.length - 1 - (f.post % POSTS.length)] || POSTS[0];
+    return [p.x, p.y];
+  }
+  // every archer keeps its own post on the wall. A new archer takes the frontmost free post; when a post in front of the rearmost
+  // archer frees up (death, sale), exactly that rearmost archer walks forward to fill it (no one else moves)
+  function assignPosts(g) {
+    const n = POSTS.length, used = new Array(n).fill(false), over = [];
+    let rear = null;
+    for (const f of g.fr) {
+      if (f.type !== 'archer') continue;
+      if (f.post == null) { over.push(f); continue; }
+      if (f.post < n) used[f.post] = true;
+      if (rear === null || f.post > rear.post) rear = f;
+    }
+    let free = 0;
+    for (const f of over) { while (free < n && used[free]) free++; f.post = free < n ? free : n + (f.id % 7); if (free < n) used[free] = true; }
+    for (;;) {                                         // gap in front of the rearmost archer
+      rear = null; for (const f of g.fr) if (f.type === 'archer' && f.post < n && (rear === null || f.post > rear.post)) rear = f;
+      if (!rear) return;
+      let gap = 0; while (gap < n && used[gap]) gap++;
+      if (gap >= rear.post) return;
+      used[rear.post] = false; rear.post = gap; used[gap] = true;
+    }
   }
   // tavern and armory change the stats of units and towers that already exist: rescale max HP and keep the HP fraction
   function syncStats(g) {
@@ -313,6 +386,7 @@
     // re-index so each source keeps compact post indices
     const seen = {};
     for (const f of g.fr) { f.idx = seen[f.src] || 0; seen[f.src] = f.idx + 1; }
+    assignPosts(g);
     for (const f of g.fr) {
       f.px = f.x; f.py = f.y;
       const F = FRIEND[f.type];
@@ -338,7 +412,14 @@
       }
       const rp = rally(g, f);
       f.eng = false;
-      if (f.tgt) {
+      if (f.type === 'archer') {             // archers never leave their post on the wall: they walk to it, and shoot whatever is in range
+        const d = dist(f.x, f.y, rp[0], rp[1]);
+        if (d > 0.06) stepMove(g, f, rp[0], rp[1], F.spd, false);
+        const t = f.tgt;
+        if (t && f.cd <= 0 && dist(f.x, f.y, t.x, t.y) <= F.rng) {
+          f.cd = F.cd; hurt(g, t, F.dmg * f.m); fx(g, 'arrow', f.x, f.y, t.x, t.y); killReward(g, t);
+        }
+      } else if (f.tgt) {
         const t = f.tgt, d = dist(f.x, f.y, t.x, t.y), reach = F.rng > 0 ? F.rng : f.r + t.r + 0.12;
         if (d > reach) { const w = waypoint(g, f.x, f.y, t.x, t.y, false); stepMove(g, f, w[0], w[1], F.spd, false); }
         else f.eng = true;
@@ -363,9 +444,10 @@
     // a melee enemy outside a closed gate cannot reach a soldier behind the wall: it would press along the wall following him
     const walled = T.rng === 0 && g.gate.hp > 0 && !inCastle(e.x, e.y);
     const cur = e.tgt;
-    if (cur && cur.kind !== 'gate' && cur.kind !== 'king' && !cur.dead && cur.hp > 0 && dist(e.x, e.y, cur.x, cur.y) < aggro + 0.7 && !(walled && inCastle(cur.x, cur.y))) return cur;
+    if (cur && cur.kind !== 'gate' && cur.kind !== 'king' && !cur.dead && cur.hp > 0 && dist(e.x, e.y, cur.x, cur.y) < aggro + 0.7 && !(walled && inCastle(cur.x, cur.y)) && !(T.rng === 0 && cur.type === 'archer')) return cur;
     let best = null, bd = aggro;
-    for (const f of g.fr) { if (f.dead || (walled && inCastle(f.x, f.y))) continue; const d = dist(e.x, e.y, f.x, f.y); if (d < bd) { bd = d; best = f; } }
+    // archers on the wall are out of reach of melee enemies
+    for (const f of g.fr) { if (f.dead || (walled && inCastle(f.x, f.y)) || (T.rng === 0 && f.type === 'archer')) continue; const d = dist(e.x, e.y, f.x, f.y); if (d < bd) { bd = d; best = f; } }
     if (T.rng > 0) for (const t of g.towers) { if (!t) continue; const d = dist(e.x, e.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
     if (best) return best;
     if (inCastle(e.x, e.y)) return g.king;       // raiders inside never bother with the gate
@@ -444,8 +526,10 @@
       const t = e.tgt;
       const d = dist(e.x, e.y, t.x, t.y);
       const reach = T.rng > 0 ? T.rng + (t.r || 0) : e.r + t.r + 0.15;
-      e.eng = d <= reach; e.wait = false;
-      if (d > reach) {
+      // ranged enemies only shoot from on the map (off the edge you cannot see them): they keep walking in until they are on it
+      const seen = e.x >= 0 && e.x <= W && e.y >= 0 && e.y <= H, canHit = d <= reach && (T.rng === 0 || seen);
+      e.eng = canHit; e.wait = false;
+      if (!canHit) {
         let gx = t.nx != null ? t.nx + (t.kind === 'gate' ? e.lane * 0.5 : 0) : t.x, gy = t.ny != null ? t.ny : t.y;
         const w = waypoint(g, e.x, e.y, gx, gy, true);
         let go = true;
@@ -462,7 +546,7 @@
         }
         if (go) stepMove(g, e, w[0], w[1], T.spd * (inWood(e.x, e.y) ? WOOD_SLOW : 1), true);
       }
-      if (d <= reach && e.cd <= 0) {
+      if (canHit && e.cd <= 0) {
         e.cd = T.cd;
         let dmg = T.dmg; if (t.kind === 'gate' && T.gateMul) dmg *= T.gateMul;
         hurt(g, t, dmg);
@@ -478,7 +562,7 @@
       const T = TOWER[t.type];
       t.cd -= DT;
       if (t.cd > 0) continue;
-      const e = nearestEnemy(g, t.x, t.y, T.rng);
+      const e = T.aim ? towerTarget(g, t, T) : nearestEnemy(g, t.x, t.y, T.rng);
       if (!e) continue;
       t.cd = T.cd;
       const dm = T.dmg * DMG_TABLE[lv(t) - 1] * tm;
@@ -542,7 +626,7 @@
     stepFriends(g);
     stepEnemies(g);
     separate(g);
-    for (const f of g.fr) collide(g, f, false);
+    for (const f of g.fr) if (f.type !== 'archer') collide(g, f, false);
     for (const e of g.en) collide(g, e, true);
     for (const e of g.en) killReward(g, e);
     if (g.en.some(e => e.dead)) { for (const e of g.en) if (e.dead) fx(g, 'dead', e.x, e.y, 0, 0, 1.2); g.en = g.en.filter(e => !e.dead); }
@@ -553,16 +637,16 @@
 
   function score(g) { return Math.floor(secs(g) * SCORE.perSecond) + g.kills * SCORE.perKill + g.bossKills * SCORE.perBoss; }
 
-  // ---- replay code: SC3.<seed36>.<name>.<end tick36>.<difficulty>.<moves> ----
+  // ---- replay code: SC4.<seed36>.<name>.<end tick36>.<difficulty>.<moves> ----
   // moves: "<tick36>:<b|s|u|g><slot36><code>" joined by "_"
   function encodeReplay(g, name) {
     const nm = String(name || 'King').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'King';
     const mv = g.log.map(e => e[0].toString(36) + ':' + e[1] + (e[1] === 'g' ? '' : e[2].toString(36)) + e[3]).join('_');
-    return ['SC3', g.seed.toString(36), nm, g.tick.toString(36), g.difficulty, mv].join('.');
+    return ['SC4', g.seed.toString(36), nm, g.tick.toString(36), g.difficulty, mv].join('.');
   }
   function decodeReplay(code) {
     const p = String(code || '').trim().split('.');
-    if (p.length !== 6 || p[0] !== 'SC3') return null;
+    if (p.length !== 6 || p[0] !== 'SC4') return null;
     const seed = parseInt(p[1], 36), end = parseInt(p[3], 36);
     if (!isFinite(seed) || !isFinite(end) || !DIFFICULTY[p[4]] || !/^[A-Za-z0-9]{1,12}$/.test(p[2])) return null;
     const ev = [];
@@ -596,6 +680,6 @@
   const rankOf = place => place === 1 ? RANKS[0] : place <= 3 ? RANKS[1] : RANKS[2];
 
   const api = { VERSION, DT, W, H, CASTLE, WT, GATE, KING_POS, WOOD, TUP, BSLOTS, TSLOTS, NB, NT, NS, BIGORDER, MAXLVL, DMG_TABLE, BOSS, capOf, upgCost, baseCost, itemAt, isBig, healMul, nextBoss, spawnBoss, WALLS, GATEBOX, BUILD, BORDER, TOWER, TORDER, FRIEND, ENEMY, EORDER, HEAL, DIFFICULTY, SCORE, START_GOLD, GATE_HP, KING_HP,
-    newGame, tick, act, apply, gateCost, income, towMul, soldMul, score, secs, encodeReplay, decodeReplay, newReplay, replayTick, hash, rankOf, RANKS, mulberry32, inCastle, waypoint, inWood };
+    newGame, tick, act, apply, gateCost, income, towMul, soldMul, score, secs, encodeReplay, decodeReplay, newReplay, replayTick, hash, rankOf, RANKS, mulberry32, inCastle, waypoint, inWood, POSTS, NWALLPOSTS, towerTarget };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
 })(typeof self !== 'undefined' ? self : this);

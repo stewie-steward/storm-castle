@@ -110,7 +110,7 @@
   <div class="card"><div class="top"><span>Theme</span></div><div class="seg two" id="themeSeg"></div><small>Medieval: stone walls, English castle. Samurai: wooden walls, Japanese castle. Remembered on this device.</small></div>
   <div class="card"><div class="top"><span>Difficulty (swarm size)</span><b id="diffV">100%</b></div><div class="seg" id="diffSeg"></div><small>Applies to the next game. Scores are tagged with it.</small></div>
   <div class="card"><div class="top"><label for="nameIn">Name</label></div><input id="nameIn" type="text" maxlength="12" value="King" autocomplete="off" autocapitalize="words" spellcheck="false"><small>Shown on the leaderboard and in replay codes (letters and digits).</small></div>
-  <div class="card"><div class="top"><span>Replay</span></div><button class="mini" id="rLoadBtn">Load replay</button><div id="rLoad" style="display:none"><textarea id="rCode" placeholder="Paste a replay code (SC3.&hellip;)" autocomplete="off" spellcheck="false"></textarea><div id="err"></div><div class="cardbtns"><button class="mini" id="rGo">Watch</button></div></div></div>
+  <div class="card"><div class="top"><span>Replay</span></div><button class="mini" id="rLoadBtn">Load replay</button><div id="rLoad" style="display:none"><textarea id="rCode" placeholder="Paste a replay code (SC4.&hellip;)" autocomplete="off" spellcheck="false"></textarea><div id="err"></div><div class="cardbtns"><button class="mini" id="rGo">Watch</button></div></div></div>
   <div class="card"><div class="top"><span>New game</span></div><button class="mini" id="restart">Restart now</button><small>Abandons the running game (it is not scored).</small></div>
   <div class="card"><div class="top"><span>Device info</span></div><button class="mini" id="infoBtn">Show</button><div id="info" style="display:none"></div><small>For bug reports: screenshot this if the layout looks wrong.</small></div>
   <button class="go" id="resume">Resume game</button>
@@ -194,7 +194,7 @@
   // ---------- leaderboard ----------
   let board = []; const BOARD_MAX = 20;
   try { const raw = JSON.parse(localStorage.getItem('stormcastle-board') || '[]'); board = Array.isArray(raw) ? raw.filter(r => r && typeof r.score === 'number' && typeof r.id === 'number') : [];
-    for (const r of board) if (r.code && !/^SC3\./.test(r.code)) r.code = null; /* codes from earlier rules cannot be replayed */ } catch (e) { board = []; }
+    for (const r of board) if (r.code && !/^SC4\./.test(r.code)) r.code = null; /* codes from earlier rules cannot be replayed */ } catch (e) { board = []; }
   const trimBoard = () => { if (board.length > BOARD_MAX) board = board.sort((a, b) => b.score - a.score).slice(0, BOARD_MAX); };
   trimBoard();
   const saveBoard = () => { try { localStorage.setItem('stormcastle-board', JSON.stringify(board)); } catch (e) {} };
@@ -533,7 +533,7 @@
 
   // --- dynamic parts ---
   function drawGate(c, th, gt, t) {
-    const sam = th === 'samurai', x = 6 * T, y = 13 * T, w = S.GATE.w * T, h = T * .5;
+    const sam = th === 'samurai', x = 6 * T, y = 13 * T, w = S.GATE.w * T, h = T * 2 * S.WT;
     if (gt.hp > 0) {
       if (!sam) {
         c.fillStyle = '#5a3b1c'; c.fillRect(x - w / 2, y - h / 2, w, h);
