@@ -1,7 +1,7 @@
 // Bot games against the swarm, run with: node test/balance.js
 // Prints survival time and score per strategy and difficulty (SEEDS seeds each, default 20).
 const Sim = require('../sim.js');
-const MAX = 60 * 60 * 20; // 20 minutes cap
+const MAX = 60 * 60 * (+process.env.MINUTES || 20); // cap in minutes (env MINUTES, default 20)
 // slots: 0-5 buildings (4/5 are the two nearest the gate), 6-13 small towers (12/13 flank the gate, 9/11 lower west/east wall, 8/10 upper, 6/7 north),
 // 14-17 big towers (14 NW, 15 NE, 16 SW, 17 SE). Plan item: [slot, code, wanted level]. Codes: a archer tower, o oil, x crossbow, c catapult, B A F T R H buildings
 const SM = [12, 13, 9, 11, 8, 10, 6, 7];   // small slots, most useful first
@@ -44,7 +44,7 @@ function run(plan, diff, seed) {
   return { t: g.tick / 60, score: Sim.score(g), kills: g.kills, bosses: g.bossKills, capped: !g.over };
 }
 const N = +process.env.SEEDS || 20, only = process.env.DIFF;
-const seeds = Array.from({ length: N }, (_, i) => 1000 + i);
+const seeds = Array.from({ length: N }, (_, i) => (+process.env.SEED0 || 1000) + i);
 for (const diff of only ? [only] : ['easy', 'normal', 'hard']) {
   console.log('--- ' + diff);
   for (const [name, plan] of Object.entries(S)) {
